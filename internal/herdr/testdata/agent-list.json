@@ -1,0 +1,1 @@
+{"id":"cli:agent:list","result":{"agents":[{"agent":"claude","agent_status":"unknown","cwd":"/tmp/wsx/repo","focused":false,"foreground_cwd":"/tmp/wsx/repo","pane_id":"w1:p2","revision":0,"state_change_seq":0,"tab_id":"w1:t2","terminal_id":"term_65f3841d7f93f2","workspace_id":"w1"}],"type":"agent_list"}}

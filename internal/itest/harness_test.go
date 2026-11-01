@@ -1,0 +1,260 @@
+//go:build integration
+
+package itest
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/pvlltvk/wsm/internal/herdr"
+)
+
+var (
+	herdrBin string
+	wsmBin   string
+	repoRoot string
+)
+
+// The fake agent must not exec another program: herdr detects agents by
+// process name, and an exec'd `sleep` is not recognised as claude.
+const fakeClaude = `#!/bin/sh
+if [ -n "$FAKE_CLAUDE_OUT" ]; then
+  {
+    echo "cwd=$(pwd)"
+    for a in "$@"; do echo "arg=$a"; done
+    env | sed 's/^/env=/'
+  } > "$FAKE_CLAUDE_OUT.tmp" && mv "$FAKE_CLAUDE_OUT.tmp" "$FAKE_CLAUDE_OUT"
+fi
+echo "fake claude ready"
+while :; do sleep 1; done
+`
+
+func TestMain(m *testing.M) {
+	os.Exit(run(m))
+}
+
+func run(m *testing.M) int {
+	herdrBin = os.Getenv("WSM_TEST_HERDR")
+	if herdrBin == "" {
+		fmt.Fprintln(os.Stderr, "WSM_TEST_HERDR must point to the real herdr binary (make integration sets it)")
+		return 1
+	}
+	wd, err := os.Getwd()
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	repoRoot = filepath.Join(wd, "..", "..")
+	dir, err := os.MkdirTemp("", "wsm-itest-bin-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	wsmBin = filepath.Join(dir, "wsm")
+	build := exec.Command("go", "build", "-o", wsmBin, "./cmd/wsm")
+	build.Dir = repoRoot
+	if out, err := build.CombinedOutput(); err != nil {
+		fmt.Fprintf(os.Stderr, "build wsm: %v\n%s", err, out)
+		return 1
+	}
+	return m.Run()
+}
+
+// env is one isolated herdr server plus wsm config, removed after the test.
+type env struct {
+	t       *testing.T
+	dir     string
+	fakeBin string
+	vars    []string
+	herdr   *herdr.Client
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// herdr's socket lives under XDG_CONFIG_HOME and must fit in sun_path,
+	// so the base dir has to stay short (TMPDIR may be long).
+	dir, err := os.MkdirTemp(cache, "wsmit-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &env{t: t, dir: dir, fakeBin: filepath.Join(dir, "bin")}
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
+
+	for _, d := range []string{"c", "s", "d", "bin"} {
+		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(e.fakeBin, "claude"), []byte(fakeClaude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, kv := range os.Environ() {
+		k, _, _ := strings.Cut(kv, "=")
+		if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "XDG_") || k == "SHELL" || k == "PATH" || k == "WSM_TASK_ID" {
+			continue
+		}
+		e.vars = append(e.vars, kv)
+	}
+	e.vars = append(e.vars,
+		"XDG_CONFIG_HOME="+filepath.Join(dir, "c"),
+		"XDG_STATE_HOME="+filepath.Join(dir, "s"),
+		"XDG_DATA_HOME="+filepath.Join(dir, "d"),
+		// The user's interactive shell may rewrite PATH in its rc files and
+		// pick up the real claude instead of the fake.
+		"SHELL=/bin/sh",
+		"PATH="+e.fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"),
+		"HERDR_BIN_PATH="+herdrBin,
+	)
+	e.herdr = herdr.NewWithRunner(envRunner{env: e.vars})
+	e.startServer()
+	return e
+}
+
+func (e *env) path(parts ...string) string {
+	return filepath.Join(append([]string{e.dir}, parts...)...)
+}
+
+func (e *env) startServer() {
+	t := e.t
+	server := exec.Command(herdrBin, "server")
+	server.Env = e.vars
+	server.Dir = e.dir
+	server.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	logf, err := os.Create(e.path("server.log"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	server.Stdout, server.Stderr = logf, logf
+	if err := server.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		stop := exec.CommandContext(ctx, herdrBin, "server", "stop")
+		stop.Env = e.vars
+		_ = stop.Run()
+		done := make(chan struct{})
+		go func() { _ = server.Wait(); close(done) }()
+		select {
+		case <-done:
+		case <-time.After(3 * time.Second):
+			_ = syscall.Kill(-server.Process.Pid, syscall.SIGKILL)
+			<-done
+		}
+		_ = logf.Close()
+	})
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		_, err := e.herdr.ListWorkspaces(context.Background())
+		if err == nil {
+			return
+		}
+		if time.Now().After(deadline) {
+			log, _ := os.ReadFile(e.path("server.log"))
+			t.Fatalf("herdr server did not start: %v\n%s", err, log)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+// herdrCmd runs a raw herdr command in the isolated environment.
+func (e *env) herdrCmd(args ...string) []byte {
+	e.t.Helper()
+	out, err := envRunner{env: e.vars}.Run(context.Background(), args...)
+	if err != nil {
+		var exitErr *herdr.ExitError
+		if errors.As(err, &exitErr) {
+			e.t.Fatalf("herdr %s: %v\n%s", strings.Join(args, " "), err, exitErr.Stderr)
+		}
+		e.t.Fatalf("herdr %s: %v", strings.Join(args, " "), err)
+	}
+	return out
+}
+
+// eventually polls cond until it returns true or the timeout passes.
+func eventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+}
+
+type envRunner struct{ env []string }
+
+func (r envRunner) Run(ctx context.Context, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, herdrBin, args...)
+	cmd.Env = r.env
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		return nil, &herdr.ExitError{Stderr: stderr.Bytes(), Err: err}
+	}
+	return stdout.Bytes(), nil
+}
+
+// readKV reads a file of key=value lines written by a pane probe or the fake agent.
+func readKV(path string) (map[string][]string, error) {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	kv := map[string][]string{}
+	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+		k, v, _ := strings.Cut(line, "=")
+		kv[k] = append(kv[k], v)
+	}
+	return kv, nil
+}
+
+func TestHarness(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	ws, err := e.herdr.CreateWorkspace(ctx, herdr.CreateOpts{Cwd: e.dir, Label: "probe"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	probe := e.path("probe.out")
+	cmd := fmt.Sprintf(`{ echo "XDG_CONFIG_HOME=$XDG_CONFIG_HOME"; echo "XDG_STATE_HOME=$XDG_STATE_HOME"; echo "XDG_DATA_HOME=$XDG_DATA_HOME"; echo "claude=$(command -v claude)"; } > %[1]s.tmp && mv %[1]s.tmp %[1]s`, probe)
+	if err := e.herdr.RunInPane(ctx, ws.RootPane.ID, cmd); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 5*time.Second, "probe output", func() bool { _, err := os.Stat(probe); return err == nil })
+	kv, err := readKV(probe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]string{
+		"XDG_CONFIG_HOME": e.path("c"),
+		"XDG_STATE_HOME":  e.path("s"),
+		"XDG_DATA_HOME":   e.path("d"),
+		"claude":          filepath.Join(e.fakeBin, "claude"),
+	}
+	for k, v := range want {
+		if got := kv[k]; len(got) != 1 || got[0] != v {
+			t.Errorf("pane %s = %q, want %q", k, got, v)
+		}
+	}
+}

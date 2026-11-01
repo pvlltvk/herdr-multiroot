@@ -1,0 +1,2 @@
+sh-5.3$ claude --add-dir /tmp/wsx/repo2
+fake claude

@@ -14,8 +14,8 @@ integration: build
 	WSM_TEST_HERDR="$(WSM_TEST_HERDR)" go test -race -count=1 -tags integration -run '$(RUN)' ./internal/itest/...
 
 lint:
-	go vet ./...
-	golangci-lint run
+	go vet -tags integration ./...
+	golangci-lint run --build-tags integration
 
 fmt:
 	golangci-lint fmt
