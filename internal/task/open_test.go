@@ -1,0 +1,240 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"testing"
+
+	"github.com/pvlltvk/wsm/internal/herdr"
+	"github.com/pvlltvk/wsm/internal/workspace"
+)
+
+type mapWorkspaces map[string]workspace.Workspace
+
+var errWorkspaceMissing = errors.New("workspace not found")
+
+func (m mapWorkspaces) Get(name string) (workspace.Workspace, error) {
+	w, ok := m[name]
+	if !ok {
+		return workspace.Workspace{}, errWorkspaceMissing
+	}
+	return w, nil
+}
+
+func shopWorkspace() workspace.Workspace {
+	return workspace.Workspace{
+		Name:  "shop",
+		Repos: []workspace.Repo{{Path: "/src/shop"}, {Path: "/src/shop-api"}},
+	}
+}
+
+func newOpenManager(t *testing.T, f *fakeHerdr, ws workspace.Workspace) (*Manager, *Store) {
+	t.Helper()
+	store := NewStore(t.TempDir())
+	return &Manager{
+		Store:      store,
+		Workspaces: mapWorkspaces{ws.Name: ws},
+		Herdr:      f.client(),
+	}, store
+}
+
+func seedHerdrID(t *testing.T, s *Store, name, id string) {
+	t.Helper()
+	err := s.Update(func(st *State) error {
+		st.Workspaces[name] = WorkspaceState{HerdrWorkspaceID: id}
+		st.Tasks = append(st.Tasks, sampleTask("t1"))
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func loadState(t *testing.T, s *Store) *State {
+	t.Helper()
+	st, err := s.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func assertStateUnchanged(t *testing.T, s *Store, before *State) {
+	t.Helper()
+	if after := loadState(t, s); !reflect.DeepEqual(after, before) {
+		t.Fatalf("state changed: got %+v, want %+v", after, before)
+	}
+}
+
+func createHandlers(t *testing.T) map[string]herdrHandler {
+	return map[string]herdrHandler{
+		"workspace create": replyWith(herdrFixture(t, "workspace-create.json")),
+		"workspace list":   replyWith(herdrFixture(t, "workspace-list.json")),
+		"workspace focus":  replyWith(herdrFixture(t, "tab-focus.json")),
+		"workspace close":  replyWith(herdrFixture(t, "workspace-close.json")),
+		"tab rename":       replyWith(herdrFixture(t, "tab-rename.json")),
+	}
+}
+
+func TestOpen_CreatesAndRenamesHomeTab_WhenNoStoredID(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	m, store := newOpenManager(t, f, shopWorkspace())
+
+	id, err := m.Open(context.Background(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "w1" {
+		t.Fatalf("id = %q, want w1", id)
+	}
+	f.assertCalls(t,
+		[]string{"workspace", "create", "--cwd", "/src/shop", "--label", "shop"},
+		[]string{"tab", "rename", "w1:t1", "home"},
+	)
+	if got := loadState(t, store).Workspaces["shop"].HerdrWorkspaceID; got != "w1" {
+		t.Fatalf("stored id = %q, want w1", got)
+	}
+}
+
+func TestOpen_PassesSortedEnv_WhenWorkspaceHasEnv(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	ws := shopWorkspace()
+	ws.Env = map[string]string{"B": "2", "A": "1", "C": "x=y"}
+	m, _ := newOpenManager(t, f, ws)
+
+	if _, err := m.Open(context.Background(), "shop"); err != nil {
+		t.Fatal(err)
+	}
+	f.assertCalls(t,
+		[]string{"workspace", "create", "--cwd", "/src/shop", "--label", "shop", "--env", "A=1", "--env", "B=2", "--env", "C=x=y"},
+		[]string{"tab", "rename", "w1:t1", "home"},
+	)
+}
+
+func TestOpen_ExpandsHomeInCwd_WhenPrimaryPathUsesTilde(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	ws := workspace.Workspace{Name: "shop", Repos: []workspace.Repo{{Path: "~/code/shop"}}}
+	m, _ := newOpenManager(t, f, ws)
+
+	if _, err := m.Open(context.Background(), "shop"); err != nil {
+		t.Fatal(err)
+	}
+	f.assertCalls(t,
+		[]string{"workspace", "create", "--cwd", filepath.Join(home, "code", "shop"), "--label", "shop"},
+		[]string{"tab", "rename", "w1:t1", "home"},
+	)
+}
+
+func TestOpen_FocusesStoredWorkspace_WhenStillListed(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	m, store := newOpenManager(t, f, shopWorkspace())
+	seedHerdrID(t, store, "shop", "w1")
+	before := loadState(t, store)
+
+	id, err := m.Open(context.Background(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "w1" {
+		t.Fatalf("id = %q, want w1", id)
+	}
+	f.assertCalls(t,
+		[]string{"workspace", "list"},
+		[]string{"workspace", "focus", "w1"},
+	)
+	assertStateUnchanged(t, store, before)
+}
+
+func TestOpen_RecreatesWorkspace_WhenStoredIDNotListed(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	m, store := newOpenManager(t, f, shopWorkspace())
+	seedHerdrID(t, store, "shop", "w9")
+
+	id, err := m.Open(context.Background(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "w1" {
+		t.Fatalf("id = %q, want w1", id)
+	}
+	f.assertCalls(t,
+		[]string{"workspace", "list"},
+		[]string{"workspace", "create", "--cwd", "/src/shop", "--label", "shop"},
+		[]string{"tab", "rename", "w1:t1", "home"},
+	)
+	st := loadState(t, store)
+	if got := st.Workspaces["shop"].HerdrWorkspaceID; got != "w1" {
+		t.Fatalf("stored id = %q, want w1", got)
+	}
+	if len(st.Tasks) != 1 {
+		t.Fatalf("tasks = %d, want the seeded task kept", len(st.Tasks))
+	}
+}
+
+func TestOpen_ClosesNewWorkspace_WhenTabRenameFails(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	f.handlers["tab rename"] = failWith([]byte(`{"id":"cli:tab:rename","error":{"code":"tab_not_found","message":"tab w1:t1 not found"}}`))
+	m, store := newOpenManager(t, f, shopWorkspace())
+	before := loadState(t, store)
+
+	_, err := m.Open(context.Background(), "shop")
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	f.assertCalls(t,
+		[]string{"workspace", "create", "--cwd", "/src/shop", "--label", "shop"},
+		[]string{"tab", "rename", "w1:t1", "home"},
+		[]string{"workspace", "close", "w1"},
+	)
+	assertStateUnchanged(t, store, before)
+	if _, statErr := os.Stat(stateFile(store.dir)); statErr == nil {
+		t.Fatal("state.json was written")
+	}
+}
+
+func TestOpen_KeepsStoredID_WhenRecreateRenameFails(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	f.handlers["tab rename"] = failWith([]byte(`{"id":"cli:tab:rename","error":{"code":"tab_not_found","message":"tab w1:t1 not found"}}`))
+	m, store := newOpenManager(t, f, shopWorkspace())
+	seedHerdrID(t, store, "shop", "w9")
+	before := loadState(t, store)
+
+	if _, err := m.Open(context.Background(), "shop"); err == nil {
+		t.Fatal("expected error")
+	}
+	assertStateUnchanged(t, store, before)
+}
+
+func TestOpen_ReturnsServerUnreachable_WhenCreateFails(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	f.handlers["workspace create"] = failWith(herdrFixture(t, "server-down.stderr"))
+	m, store := newOpenManager(t, f, shopWorkspace())
+	before := loadState(t, store)
+
+	_, err := m.Open(context.Background(), "shop")
+	if !errors.Is(err, herdr.ErrServerUnreachable) {
+		t.Fatalf("err = %v, want herdr.ErrServerUnreachable", err)
+	}
+	f.assertCalls(t,
+		[]string{"workspace", "create", "--cwd", "/src/shop", "--label", "shop"},
+	)
+	assertStateUnchanged(t, store, before)
+}
+
+func TestOpen_ReturnsLookupError_WhenWorkspaceUnknown(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	m, store := newOpenManager(t, f, shopWorkspace())
+	before := loadState(t, store)
+
+	_, err := m.Open(context.Background(), "missing")
+	if !errors.Is(err, errWorkspaceMissing) {
+		t.Fatalf("err = %v, want errWorkspaceMissing", err)
+	}
+	f.assertCalls(t)
+	assertStateUnchanged(t, store, before)
+}

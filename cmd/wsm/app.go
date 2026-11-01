@@ -3,6 +3,7 @@ package main
 import (
 	"path/filepath"
 
+	"github.com/pvlltvk/wsm/internal/herdr"
 	"github.com/pvlltvk/wsm/internal/task"
 	"github.com/pvlltvk/wsm/internal/workspace"
 	"github.com/pvlltvk/wsm/internal/xdg"
@@ -27,4 +28,14 @@ func newApp() (*app, error) {
 		workspaces: workspace.NewStore(filepath.Join(config, "workspaces")),
 		tasks:      task.NewStore(state),
 	}, nil
+}
+
+// manager builds the task manager. herdr is looked up here rather than in
+// newApp so commands that do not need it work without herdr installed.
+func (a *app) manager() (*task.Manager, error) {
+	h, err := herdr.New()
+	if err != nil {
+		return nil, err
+	}
+	return &task.Manager{Store: a.tasks, Workspaces: a.workspaces, Herdr: h}, nil
 }

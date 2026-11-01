@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/pvlltvk/wsm/internal/herdr"
+	"github.com/pvlltvk/wsm/internal/task"
 )
 
 var (
@@ -171,6 +172,53 @@ func (e *env) startServer() {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// wsm runs the built wsm binary in the isolated environment.
+func (e *env) wsm(args ...string) (stdout, stderr string, err error) {
+	e.t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, wsmBin, args...)
+	cmd.Env = e.vars
+	cmd.Dir = e.dir
+	var out, errb bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errb
+	err = cmd.Run()
+	return out.String(), errb.String(), err
+}
+
+// mustWsm runs wsm and fails the test on a non-zero exit.
+func (e *env) mustWsm(args ...string) string {
+	e.t.Helper()
+	out, errOut, err := e.wsm(args...)
+	if err != nil {
+		e.t.Fatalf("wsm %s: %v\nstdout: %s\nstderr: %s", strings.Join(args, " "), err, out, errOut)
+	}
+	return out
+}
+
+// gitRepo creates an empty git repository under the env dir.
+func (e *env) gitRepo(name string) string {
+	e.t.Helper()
+	dir := e.path("repos", name)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		e.t.Fatal(err)
+	}
+	if out, err := exec.Command("git", "init", "-q", dir).CombinedOutput(); err != nil {
+		e.t.Fatalf("git init: %v\n%s", err, out)
+	}
+	return dir
+}
+
+// state reads wsm's state.json from the isolated state dir.
+func (e *env) state() *task.State {
+	e.t.Helper()
+	st, err := task.NewStore(e.path("s", "wsm")).Load()
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return st
 }
 
 // herdrCmd runs a raw herdr command in the isolated environment.

@@ -26,7 +26,7 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	cmd.SetVersionTemplate("wsm {{.Version}}\n")
-	cmd.AddCommand(newWsCmd(), newPluginCmd())
+	cmd.AddCommand(newWsCmd(), newOpenCmd(), newPluginCmd())
 	return cmd
 }
 
