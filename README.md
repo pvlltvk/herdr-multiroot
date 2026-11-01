@@ -1,0 +1,109 @@
+# wsm
+
+Multi-repo workspaces for [herdr](https://herdr.dev). A workspace is a named
+group of git repositories, like a VS Code multi-root workspace. Each task in a
+workspace is one coding agent running in its own herdr tab, started in the
+primary repo with the other repos added to its context. herdr tracks every
+agent's status and lets you switch between them; wsm adds the groups of repos
+and the task lifecycle.
+
+Status: early. Tasks share the workspace's checkouts; isolated worktrees,
+resume after a herdr restart and the Codex adapter are not there yet.
+
+## Requirements
+
+- herdr 0.9.1 or newer
+- git 2.20 or newer
+- Go 1.27 to build (the toolchain directive fetches go1.27.3 automatically)
+- [Claude Code](https://claude.com/claude-code) (`claude`) on `PATH`
+
+## Install
+
+```sh
+git clone <this repo> ~/code/wsm
+cd ~/code/wsm
+make build                  # builds bin/wsm
+herdr plugin link "$PWD"    # registers the plugin with herdr
+```
+
+Put `bin/wsm` on your `PATH` too (for example `ln -s "$PWD/bin/wsm" ~/.local/bin/wsm`)
+to use the CLI outside the popup.
+
+Plugins cannot declare key bindings, so add one to `~/.config/herdr/config.toml`
+and reload herdr's config (`herdr server reload-config`):
+
+```toml
+[[keys.command]]
+key = "prefix+w"
+type = "plugin_action"
+command = "wsm.open"
+description = "wsm workspaces"
+```
+
+## Use
+
+Define a workspace (the first repo is primary: the agent starts there):
+
+```sh
+wsm ws add shop ~/code/shop-api ~/code/shop-web
+wsm ws import ~/code/shop.code-workspace     # or from a VS Code workspace file
+wsm ws list
+```
+
+Start tasks from herdr with `prefix+w` (pick a workspace, name the task, pick
+an agent), or from any shell:
+
+```sh
+wsm start shop fix-auth       # opens tab "fix-auth" in herdr workspace "shop"
+wsm ls                        # tasks with their live status
+wsm finish shop fix-auth      # closes the tab; --force if the agent is busy
+```
+
+`wsm open shop` opens the workspace in herdr (with a `home` tab in the primary
+repo) without starting a task. Switch between agents with herdr's sidebar and
+agent list.
+
+Two tasks in one workspace edit the same checkouts; wsm warns when that
+happens.
+
+### Workspace file
+
+Workspaces live in `$XDG_CONFIG_HOME/wsm/workspaces/<name>.toml`:
+
+```toml
+name = "shop"
+default_agent = "claude"
+notes = "~/notes/shop.md"       # passed to the agent as extra system prompt
+env = { FOO = "bar" }           # set in every task's tab
+
+[[repos]]
+path = "~/code/shop-api"
+
+[[repos]]
+path = "~/code/shop-web"
+name = "web"                    # folder name; needed when basenames clash
+```
+
+Task state is kept in `$XDG_STATE_HOME/wsm/state.json`.
+
+### herdr integrations
+
+herdr detects Claude Code from the screen. Its optional integration
+(`herdr integration install claude`) makes status detection more reliable;
+wsm does not install it.
+
+## Develop
+
+```sh
+make test          # unit tests
+make integration   # against an isolated herdr server (needs herdr ≥ 0.9.2)
+make lint          # go vet + golangci-lint
+```
+
+Integration tests start their own herdr server under `~/.cache/wsmit-*` and a
+fake `claude`; they never touch your herdr session or agent configs.
+
+Commands are typed into the tab's shell, quoted for POSIX shells and zsh; fish
+may hit quoting edge cases.
+
+Design notes: [docs/design.md](docs/design.md).
