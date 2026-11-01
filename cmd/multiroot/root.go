@@ -8,16 +8,16 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/pvlltvk/wsm/internal/adapter"
-	"github.com/pvlltvk/wsm/internal/task"
-	"github.com/pvlltvk/wsm/internal/ui"
+	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/ui"
 )
 
 const version = "0.1.0"
 
 func newRootCmd() *cobra.Command {
 	cmd := &cobra.Command{
-		Use:           "wsm",
+		Use:           "multiroot",
 		Short:         "Multi-repo workspaces for herdr",
 		Version:       version,
 		SilenceUsage:  true,
@@ -30,7 +30,7 @@ func newRootCmd() *cobra.Command {
 			return runUI(cmd)
 		},
 	}
-	cmd.SetVersionTemplate("wsm {{.Version}}\n")
+	cmd.SetVersionTemplate("multiroot {{.Version}}\n")
 	cmd.AddCommand(newWsCmd(), newOpenCmd(), newStartCmd(), newLsCmd(), newFinishCmd(), newPluginCmd())
 	return cmd
 }

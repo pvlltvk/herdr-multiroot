@@ -12,15 +12,15 @@ func TestOpen(t *testing.T) {
 	ctx := context.Background()
 	api := e.gitRepo("api")
 	web := e.gitRepo("web")
-	e.mustWsm("ws", "add", "shop", api, web)
+	e.mustMultiroot("ws", "add", "shop", api, web)
 
-	e.mustWsm("open", "shop")
+	e.mustMultiroot("open", "shop")
 	id := e.state().Workspaces["shop"].HerdrWorkspaceID
 	if id == "" {
 		t.Fatal("no herdr workspace id stored")
 	}
 
-	e.mustWsm("open", "shop")
+	e.mustMultiroot("open", "shop")
 	if again := e.state().Workspaces["shop"].HerdrWorkspaceID; again != id {
 		t.Fatalf("second open stored %q, want the same id %q", again, id)
 	}
@@ -65,7 +65,7 @@ func TestOpen(t *testing.T) {
 	if err := e.herdr.CloseWorkspace(ctx, id); err != nil {
 		t.Fatal(err)
 	}
-	e.mustWsm("open", "shop")
+	e.mustMultiroot("open", "shop")
 	reopened := e.state().Workspaces["shop"].HerdrWorkspaceID
 	if reopened == "" || reopened == id {
 		t.Fatalf("after closing, open stored %q, want a new id (old %q)", reopened, id)

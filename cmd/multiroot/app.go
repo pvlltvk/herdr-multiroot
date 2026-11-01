@@ -3,10 +3,10 @@ package main
 import (
 	"path/filepath"
 
-	"github.com/pvlltvk/wsm/internal/herdr"
-	"github.com/pvlltvk/wsm/internal/task"
-	"github.com/pvlltvk/wsm/internal/workspace"
-	"github.com/pvlltvk/wsm/internal/xdg"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
+	"github.com/pvlltvk/herdr-multiroot/internal/xdg"
 )
 
 // app holds the stores every command works with.

@@ -15,13 +15,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pvlltvk/wsm/internal/herdr"
-	"github.com/pvlltvk/wsm/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
 )
 
 var (
 	herdrBin string
-	wsmBin   string
+	binPath  string
 	repoRoot string
 )
 
@@ -44,9 +44,9 @@ func TestMain(m *testing.M) {
 }
 
 func run(m *testing.M) int {
-	herdrBin = os.Getenv("WSM_TEST_HERDR")
+	herdrBin = os.Getenv("MULTIROOT_TEST_HERDR")
 	if herdrBin == "" {
-		fmt.Fprintln(os.Stderr, "WSM_TEST_HERDR must point to the real herdr binary (make integration sets it)")
+		fmt.Fprintln(os.Stderr, "MULTIROOT_TEST_HERDR must point to the real herdr binary (make integration sets it)")
 		return 1
 	}
 	wd, err := os.Getwd()
@@ -55,23 +55,23 @@ func run(m *testing.M) int {
 		return 1
 	}
 	repoRoot = filepath.Join(wd, "..", "..")
-	dir, err := os.MkdirTemp("", "wsm-itest-bin-")
+	dir, err := os.MkdirTemp("", "mr-itest-bin-")
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 	defer func() { _ = os.RemoveAll(dir) }()
-	wsmBin = filepath.Join(dir, "wsm")
-	build := exec.Command("go", "build", "-o", wsmBin, "./cmd/wsm")
+	binPath = filepath.Join(dir, "multiroot")
+	build := exec.Command("go", "build", "-o", binPath, "./cmd/multiroot")
 	build.Dir = repoRoot
 	if out, err := build.CombinedOutput(); err != nil {
-		fmt.Fprintf(os.Stderr, "build wsm: %v\n%s", err, out)
+		fmt.Fprintf(os.Stderr, "build multiroot: %v\n%s", err, out)
 		return 1
 	}
 	return m.Run()
 }
 
-// env is one isolated herdr server plus wsm config, removed after the test.
+// env is one isolated herdr server plus multiroot config, removed after the test.
 type env struct {
 	t       *testing.T
 	dir     string
@@ -88,7 +88,7 @@ func newEnv(t *testing.T) *env {
 	}
 	// herdr's socket lives under XDG_CONFIG_HOME and must fit in sun_path,
 	// so the base dir has to stay short (TMPDIR may be long).
-	dir, err := os.MkdirTemp(cache, "wsmit-")
+	dir, err := os.MkdirTemp(cache, "mrit-")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func newEnv(t *testing.T) *env {
 
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "XDG_") || k == "SHELL" || k == "PATH" || k == "WSM_TASK_ID" {
+		if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "XDG_") || k == "SHELL" || k == "PATH" || k == "MULTIROOT_TASK_ID" {
 			continue
 		}
 		e.vars = append(e.vars, kv)
@@ -128,6 +128,14 @@ func newEnv(t *testing.T) *env {
 
 func (e *env) path(parts ...string) string {
 	return filepath.Join(append([]string{e.dir}, parts...)...)
+}
+
+func (e *env) workspacesDir() string {
+	return e.path("c", "herdr", "plugins", "config", "multiroot", "workspaces")
+}
+
+func (e *env) stateDir() string {
+	return e.path("s", "herdr", "plugins", "multiroot")
 }
 
 func (e *env) startServer() {
@@ -174,12 +182,12 @@ func (e *env) startServer() {
 	}
 }
 
-// wsm runs the built wsm binary in the isolated environment.
-func (e *env) wsm(args ...string) (stdout, stderr string, err error) {
+// multiroot runs the built multiroot binary in the isolated environment.
+func (e *env) multiroot(args ...string) (stdout, stderr string, err error) {
 	e.t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, wsmBin, args...)
+	cmd := exec.CommandContext(ctx, binPath, args...)
 	cmd.Env = e.vars
 	cmd.Dir = e.dir
 	var out, errb bytes.Buffer
@@ -188,12 +196,12 @@ func (e *env) wsm(args ...string) (stdout, stderr string, err error) {
 	return out.String(), errb.String(), err
 }
 
-// mustWsm runs wsm and fails the test on a non-zero exit.
-func (e *env) mustWsm(args ...string) string {
+// mustMultiroot runs multiroot and fails the test on a non-zero exit.
+func (e *env) mustMultiroot(args ...string) string {
 	e.t.Helper()
-	out, errOut, err := e.wsm(args...)
+	out, errOut, err := e.multiroot(args...)
 	if err != nil {
-		e.t.Fatalf("wsm %s: %v\nstdout: %s\nstderr: %s", strings.Join(args, " "), err, out, errOut)
+		e.t.Fatalf("multiroot %s: %v\nstdout: %s\nstderr: %s", strings.Join(args, " "), err, out, errOut)
 	}
 	return out
 }
@@ -211,10 +219,10 @@ func (e *env) gitRepo(name string) string {
 	return dir
 }
 
-// state reads wsm's state.json from the isolated state dir.
+// state reads multiroot's state.json from the isolated state dir.
 func (e *env) state() *task.State {
 	e.t.Helper()
-	st, err := task.NewStore(e.path("s", "wsm")).Load()
+	st, err := task.NewStore(e.stateDir()).Load()
 	if err != nil {
 		e.t.Fatal(err)
 	}

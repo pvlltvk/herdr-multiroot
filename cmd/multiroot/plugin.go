@@ -5,7 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/pvlltvk/wsm/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/xdg"
 )
 
 func newPluginCmd() *cobra.Command {
@@ -16,7 +17,7 @@ func newPluginCmd() *cobra.Command {
 	}
 	cmd.AddCommand(&cobra.Command{
 		Use:   "open-ui",
-		Short: "Open the wsm popup pane (the wsm.open action)",
+		Short: "Open the multiroot popup pane (the multiroot.open action)",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			c, err := herdr.New()
@@ -25,7 +26,7 @@ func newPluginCmd() *cobra.Command {
 			}
 			id := os.Getenv("HERDR_PLUGIN_ID")
 			if id == "" {
-				id = "wsm"
+				id = xdg.PluginID
 			}
 			return c.OpenPluginPane(cmd.Context(), id, "ui")
 		},

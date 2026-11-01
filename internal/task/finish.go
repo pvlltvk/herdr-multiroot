@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/pvlltvk/wsm/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 )
 
 var (

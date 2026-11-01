@@ -25,7 +25,7 @@ type lsEntry struct {
 func (e *env) ls() []lsEntry {
 	e.t.Helper()
 	var entries []lsEntry
-	if err := json.Unmarshal([]byte(e.mustWsm("ls", "--json")), &entries); err != nil {
+	if err := json.Unmarshal([]byte(e.mustMultiroot("ls", "--json")), &entries); err != nil {
 		e.t.Fatal(err)
 	}
 	return entries
@@ -43,8 +43,8 @@ func (e *env) statusOf(task string) string {
 func TestStatus(t *testing.T) {
 	e := newEnv(t)
 	api := e.gitRepo("api")
-	e.mustWsm("ws", "add", "shop", api)
-	e.mustWsm("start", "shop", "t1", "--no-focus")
+	e.mustMultiroot("ws", "add", "shop", api)
+	e.mustMultiroot("start", "shop", "t1", "--no-focus")
 
 	// herdr reports the fake agent with status unknown: its screen matches
 	// no agent state herdr recognises.
@@ -59,7 +59,7 @@ func TestStatus(t *testing.T) {
 	if en.ID != tk.ID || en.Workspace != "shop" || en.Agent != "claude" || en.Herdr.TabID != tk.Herdr.TabID || en.Herdr.PaneID != tk.Herdr.PaneID || en.Herdr.WorkspaceID != tk.Herdr.WorkspaceID {
 		t.Errorf("ls --json entry = %+v, state task = %+v", en, tk)
 	}
-	text := e.mustWsm("ls")
+	text := e.mustMultiroot("ls")
 	if !strings.Contains(text, "t1") || !strings.Contains(text, "unknown") || !strings.Contains(text, "shop") {
 		t.Errorf("ls output lacks the task row:\n%s", text)
 	}

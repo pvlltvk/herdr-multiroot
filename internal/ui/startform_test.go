@@ -10,8 +10,8 @@ import (
 
 	tea "charm.land/bubbletea/v2"
 
-	"github.com/pvlltvk/wsm/internal/task"
-	"github.com/pvlltvk/wsm/internal/workspace"
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
 type startRecorder struct {
@@ -71,7 +71,7 @@ func view(m tea.Model) string {
 func TestStartFormHintWithoutWorkspaces(t *testing.T) {
 	r := &startRecorder{}
 	m := newStartForm(StartFormOptions{Start: r.start})
-	if v := view(m); !strings.Contains(v, "wsm ws add") {
+	if v := view(m); !strings.Contains(v, "multiroot ws add") {
 		t.Errorf("view %q should explain how to add a workspace", v)
 	}
 	_, cmd := m.Update(press("x"))

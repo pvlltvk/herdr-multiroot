@@ -1,4 +1,4 @@
-// Package task holds wsm's task state and the task lifecycle.
+// Package task holds multiroot's task state and the task lifecycle.
 package task
 
 import (
@@ -36,7 +36,7 @@ type Task struct {
 	UpdatedAt      time.Time         `json:"updated_at"`
 }
 
-// WorkspaceState is what wsm remembers about an opened workspace.
+// WorkspaceState is what multiroot remembers about an opened workspace.
 type WorkspaceState struct {
 	HerdrWorkspaceID string `json:"herdr_workspace_id,omitempty"`
 }

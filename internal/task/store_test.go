@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const childDirEnv = "WSM_TASK_STORE_CHILD_DIR"
+const childDirEnv = "MULTIROOT_TASK_STORE_CHILD_DIR"
 
 func sampleTask(id string) Task {
 	at := time.Date(2026, 11, 1, 12, 30, 0, 0, time.UTC)
@@ -23,7 +23,7 @@ func sampleTask(id string) Task {
 		Name:           "t-" + id,
 		Agent:          "claude",
 		Isolated:       true,
-		Branch:         "wsm/t-" + id,
+		Branch:         "multiroot/t-" + id,
 		Base:           map[string]string{"/repo/api": "main", "/repo/web": "develop"},
 		Dirs:           []string{"/wt/api", "/wt/web"},
 		AgentSessionID: "sess-" + id,
@@ -83,7 +83,7 @@ func TestStoreLoadEmptyDir(t *testing.T) {
 }
 
 func TestStoreLoadMissingDirDoesNotCreateIt(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "nested", "wsm")
+	dir := filepath.Join(t.TempDir(), "nested", "multiroot")
 	if _, err := NewStore(dir).Load(); err != nil {
 		t.Fatal(err)
 	}
@@ -93,7 +93,7 @@ func TestStoreLoadMissingDirDoesNotCreateIt(t *testing.T) {
 }
 
 func TestStoreUpdateCreatesDirAndPersists(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "nested", "wsm")
+	dir := filepath.Join(t.TempDir(), "nested", "multiroot")
 	want := sampleTask("aaaa1111")
 	err := NewStore(dir).Update(func(s *State) error {
 		s.Workspaces["shop"] = WorkspaceState{HerdrWorkspaceID: "w1"}

@@ -1,4 +1,4 @@
-module github.com/pvlltvk/wsm
+module github.com/pvlltvk/herdr-multiroot
 
 go 1.27
 

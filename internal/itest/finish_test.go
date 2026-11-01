@@ -10,15 +10,15 @@ import (
 func TestFinish(t *testing.T) {
 	e := newEnv(t)
 	api := e.gitRepo("api")
-	e.mustWsm("ws", "add", "shop", api)
-	e.mustWsm("start", "shop", "t1", "--no-focus")
-	e.mustWsm("start", "shop", "t2", "--no-focus")
+	e.mustMultiroot("ws", "add", "shop", api)
+	e.mustMultiroot("start", "shop", "t1", "--no-focus")
+	e.mustMultiroot("start", "shop", "t2", "--no-focus")
 	eventually(t, 10*time.Second, "t1 agent to appear", func() bool { return e.statusOf("t1") == "unknown" })
 
 	st := e.state()
 	wsID := st.Workspaces["shop"].HerdrWorkspaceID
 
-	e.mustWsm("finish", "shop", "t1")
+	e.mustMultiroot("finish", "shop", "t1")
 	if tabs := e.tabsByLabel(wsID); len(tabs["t1"]) != 0 {
 		t.Errorf("t1 tab still open: %+v", tabs)
 	}
@@ -37,12 +37,12 @@ func TestFinish(t *testing.T) {
 	t2 := e.state().Find("shop", "t2")
 	e.herdrCmd("tab", "close", t2.Herdr.TabID)
 	eventually(t, 10*time.Second, "t2 to become closed", func() bool { return e.statusOf("t2") == "closed" })
-	e.mustWsm("finish", "shop", "t2")
+	e.mustMultiroot("finish", "shop", "t2")
 	if e.state().Find("shop", "t2") != nil {
 		t.Error("closed t2 still in state after finish")
 	}
 
-	if _, _, err := e.wsm("finish", "shop", "nope"); err == nil {
+	if _, _, err := e.multiroot("finish", "shop", "nope"); err == nil {
 		t.Error("finishing an unknown task should fail")
 	}
 }

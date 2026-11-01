@@ -22,7 +22,7 @@ type Adapter interface {
 	Start(Spec) (Launch, error)
 }
 
-// Builtin returns the adapters shipped with wsm, keyed by name.
+// Builtin returns the adapters shipped with multiroot, keyed by name.
 func Builtin() map[string]Adapter {
 	c := Claude()
 	return map[string]Adapter{c.Name(): c}

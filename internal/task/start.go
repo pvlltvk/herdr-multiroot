@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/pvlltvk/wsm/internal/adapter"
-	"github.com/pvlltvk/wsm/internal/herdr"
-	"github.com/pvlltvk/wsm/internal/workspace"
+	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
 const defaultAgent = "claude"
@@ -92,7 +92,7 @@ func (m *Manager) Start(ctx context.Context, o StartOpts) (StartResult, error) {
 	if err != nil {
 		return StartResult{}, err
 	}
-	env := append([]string{"WSM_TASK_ID=" + id}, envList(w.Env)...)
+	env := append([]string{"MULTIROOT_TASK_ID=" + id}, envList(w.Env)...)
 	env = append(env, launch.Env...)
 
 	wsID, err := m.ensureWorkspace(ctx, w, false)

@@ -1,5 +1,5 @@
-id = "wsm"
-name = "wsm"
+id = "multiroot"
+name = "multiroot"
 version = "0.1.0"
 min_herdr_version = "0.9.1"
 platforms = ["linux", "macos"]
@@ -9,14 +9,14 @@ command = ["sh", "scripts/build.sh"]
 
 [[actions]]
 id = "open"
-title = "wsm: workspaces"
+title = "multiroot: workspaces"
 contexts = ["workspace"]
-command = ["bin/wsm", "plugin", "open-ui"]
+command = ["bin/multiroot", "plugin", "open-ui"]
 
 [[panes]]
 id = "ui"
-title = "wsm"
+title = "multiroot"
 placement = "popup"
 width = "90%"
 height = "90%"
-command = ["bin/wsm"]
+command = ["bin/multiroot"]

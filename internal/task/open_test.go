@@ -8,8 +8,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/pvlltvk/wsm/internal/herdr"
-	"github.com/pvlltvk/wsm/internal/workspace"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
 type mapWorkspaces map[string]workspace.Workspace

@@ -26,10 +26,14 @@ func newTestEnv(t *testing.T) testEnv {
 }
 
 func (e testEnv) workspaceFile(name string) string {
-	return filepath.Join(e.config, "wsm", "workspaces", name+".toml")
+	return filepath.Join(e.config, "herdr", "plugins", "config", "multiroot", "workspaces", name+".toml")
 }
 
-func runWsm(t *testing.T, args ...string) (stdout, stderr string, err error) {
+func (e testEnv) stateDir() string {
+	return filepath.Join(e.state, "herdr", "plugins", "multiroot")
+}
+
+func runMultiroot(t *testing.T, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	cmd := newRootCmd()
 	var out, errb bytes.Buffer

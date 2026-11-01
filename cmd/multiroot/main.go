@@ -7,7 +7,7 @@ import (
 
 func main() {
 	if err := newRootCmd().Execute(); err != nil {
-		fmt.Fprintln(os.Stderr, "wsm:", err)
+		fmt.Fprintln(os.Stderr, "multiroot:", err)
 		os.Exit(1)
 	}
 }

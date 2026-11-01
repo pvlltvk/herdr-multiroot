@@ -8,7 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/pvlltvk/wsm/internal/workspace"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
 func newWsCmd() *cobra.Command {
@@ -35,7 +35,7 @@ func newWsListCmd() *cobra.Command {
 				return err
 			}
 			if len(list) == 0 {
-				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No workspaces yet. Add one with: wsm ws add <name> <repo-path>...")
+				_, err := fmt.Fprintln(cmd.OutOrStdout(), "No workspaces yet. Add one with: multiroot ws add <name> <repo-path>...")
 				return err
 			}
 			tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)

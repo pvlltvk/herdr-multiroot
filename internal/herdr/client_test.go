@@ -71,11 +71,11 @@ func TestCreateWorkspace(t *testing.T) {
 func TestCreateTab(t *testing.T) {
 	r := replying(t, "tab-create.json")
 	c := NewWithRunner(r)
-	got, err := c.CreateTab(context.Background(), "w1", CreateOpts{Cwd: "/tmp/wsx/repo", Label: "t1", Env: []string{"WSM_TASK_ID=x"}})
+	got, err := c.CreateTab(context.Background(), "w1", CreateOpts{Cwd: "/tmp/wsx/repo", Label: "t1", Env: []string{"MULTIROOT_TASK_ID=x"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertArgs(t, r, "tab", "create", "--workspace", "w1", "--cwd", "/tmp/wsx/repo", "--label", "t1", "--no-focus", "--env", "WSM_TASK_ID=x")
+	assertArgs(t, r, "tab", "create", "--workspace", "w1", "--cwd", "/tmp/wsx/repo", "--label", "t1", "--no-focus", "--env", "MULTIROOT_TASK_ID=x")
 	if got.Tab.ID != "w1:t2" || got.Tab.Label != "t1" || got.RootPane.ID != "w1:p2" {
 		t.Errorf("got %+v", got)
 	}
@@ -169,7 +169,7 @@ func TestSimpleCommands(t *testing.T) {
 		{"close tab", "tab-close.json", func(c *Client) error { return c.CloseTab(context.Background(), "w1:t2") }, []string{"tab", "close", "w1:t2"}},
 		{"focus workspace", "workspace-close.json", func(c *Client) error { return c.FocusWorkspace(context.Background(), "w1") }, []string{"workspace", "focus", "w1"}},
 		{"close workspace", "workspace-close.json", func(c *Client) error { return c.CloseWorkspace(context.Background(), "w1") }, []string{"workspace", "close", "w1"}},
-		{"open plugin pane", "tab-close.json", func(c *Client) error { return c.OpenPluginPane(context.Background(), "wsm", "ui") }, []string{"plugin", "pane", "open", "--plugin", "wsm", "--entrypoint", "ui"}},
+		{"open plugin pane", "tab-close.json", func(c *Client) error { return c.OpenPluginPane(context.Background(), "multiroot", "ui") }, []string{"plugin", "pane", "open", "--plugin", "multiroot", "--entrypoint", "ui"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

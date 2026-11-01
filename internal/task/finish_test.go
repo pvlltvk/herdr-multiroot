@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pvlltvk/wsm/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 )
 
 func finishHerdr(t *testing.T, workspaces []byte, agents []statusAgent) *fakeHerdr {

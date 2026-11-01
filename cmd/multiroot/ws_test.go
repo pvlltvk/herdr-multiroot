@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pvlltvk/wsm/internal/task"
-	"github.com/pvlltvk/wsm/internal/workspace"
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
 func TestWsAdd(t *testing.T) {
@@ -16,7 +16,7 @@ func TestWsAdd(t *testing.T) {
 	api := gitRepo(t, filepath.Join(root, "api"))
 	web := gitRepo(t, filepath.Join(root, "web"))
 
-	out, _, err := runWsm(t, "ws", "add", "shop", api, web)
+	out, _, err := runMultiroot(t, "ws", "add", "shop", api, web)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -41,7 +41,7 @@ func TestWsAddRelativePath(t *testing.T) {
 	api := gitRepo(t, filepath.Join(root, "api"))
 	t.Chdir(root)
 
-	if _, _, err := runWsm(t, "ws", "add", "shop", "api"); err != nil {
+	if _, _, err := runMultiroot(t, "ws", "add", "shop", "api"); err != nil {
 		t.Fatal(err)
 	}
 	w, err := workspace.NewStore(filepath.Dir(e.workspaceFile("shop"))).Get("shop")
@@ -76,7 +76,7 @@ func TestWsAddInvalid(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newTestEnv(t)
-			_, _, err := runWsm(t, append([]string{"ws", "add"}, tc.args...)...)
+			_, _, err := runMultiroot(t, append([]string{"ws", "add"}, tc.args...)...)
 			if err == nil {
 				t.Fatal("want an error")
 			}
@@ -95,14 +95,14 @@ func TestWsAddDuplicate(t *testing.T) {
 	root := t.TempDir()
 	api := gitRepo(t, filepath.Join(root, "api"))
 	web := gitRepo(t, filepath.Join(root, "web"))
-	if _, _, err := runWsm(t, "ws", "add", "shop", api); err != nil {
+	if _, _, err := runMultiroot(t, "ws", "add", "shop", api); err != nil {
 		t.Fatal(err)
 	}
 	before, err := os.ReadFile(e.workspaceFile("shop"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runWsm(t, "ws", "add", "shop", web); err == nil || !strings.Contains(err.Error(), "shop") {
+	if _, _, err := runMultiroot(t, "ws", "add", "shop", web); err == nil || !strings.Contains(err.Error(), "shop") {
 		t.Fatalf("err = %v, want a duplicate error naming shop", err)
 	}
 	after, _ := os.ReadFile(e.workspaceFile("shop"))
@@ -113,11 +113,11 @@ func TestWsAddDuplicate(t *testing.T) {
 
 func TestWsList(t *testing.T) {
 	newTestEnv(t)
-	out, _, err := runWsm(t, "ws", "list")
+	out, _, err := runMultiroot(t, "ws", "list")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "wsm ws add") {
+	if !strings.Contains(out, "multiroot ws add") {
 		t.Errorf("empty list output %q should hint at ws add", out)
 	}
 
@@ -125,13 +125,13 @@ func TestWsList(t *testing.T) {
 	api := gitRepo(t, filepath.Join(root, "api"))
 	web := gitRepo(t, filepath.Join(root, "web"))
 	infra := gitRepo(t, filepath.Join(root, "infra"))
-	if _, _, err := runWsm(t, "ws", "add", "shop", api, web); err != nil {
+	if _, _, err := runMultiroot(t, "ws", "add", "shop", api, web); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := runWsm(t, "ws", "add", "ops", infra); err != nil {
+	if _, _, err := runMultiroot(t, "ws", "add", "ops", infra); err != nil {
 		t.Fatal(err)
 	}
-	out, _, err = runWsm(t, "ws", "list")
+	out, _, err = runMultiroot(t, "ws", "list")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -151,22 +151,22 @@ func TestWsRm(t *testing.T) {
 	e := newTestEnv(t)
 	root := t.TempDir()
 	api := gitRepo(t, filepath.Join(root, "api"))
-	if _, _, err := runWsm(t, "ws", "add", "shop", api); err != nil {
+	if _, _, err := runMultiroot(t, "ws", "add", "shop", api); err != nil {
 		t.Fatal(err)
 	}
 
-	if _, _, err := runWsm(t, "ws", "rm", "shop"); err != nil {
+	if _, _, err := runMultiroot(t, "ws", "rm", "shop"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(e.workspaceFile("shop")); !os.IsNotExist(err) {
 		t.Errorf("workspace file still exists: %v", err)
 	}
-	out, _, _ := runWsm(t, "ws", "list")
+	out, _, _ := runMultiroot(t, "ws", "list")
 	if strings.Contains(out, "shop") {
 		t.Errorf("list still shows shop:\n%s", out)
 	}
 
-	if _, _, err := runWsm(t, "ws", "rm", "shop"); err == nil {
+	if _, _, err := runMultiroot(t, "ws", "rm", "shop"); err == nil {
 		t.Error("removing a missing workspace should fail")
 	}
 }
@@ -175,10 +175,10 @@ func TestWsRmWithTasks(t *testing.T) {
 	e := newTestEnv(t)
 	root := t.TempDir()
 	api := gitRepo(t, filepath.Join(root, "api"))
-	if _, _, err := runWsm(t, "ws", "add", "shop", api); err != nil {
+	if _, _, err := runMultiroot(t, "ws", "add", "shop", api); err != nil {
 		t.Fatal(err)
 	}
-	err := task.NewStore(filepath.Join(e.state, "wsm")).Update(func(s *task.State) error {
+	err := task.NewStore(e.stateDir()).Update(func(s *task.State) error {
 		s.Tasks = append(s.Tasks, task.Task{ID: "abcd1234", Workspace: "shop", Name: "t1", Agent: "claude"})
 		return nil
 	})
@@ -186,7 +186,7 @@ func TestWsRmWithTasks(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, _, err = runWsm(t, "ws", "rm", "shop")
+	_, _, err = runMultiroot(t, "ws", "rm", "shop")
 	if err == nil || !strings.Contains(err.Error(), "task") {
 		t.Fatalf("err = %v, want a refusal mentioning tasks", err)
 	}
@@ -212,7 +212,7 @@ func TestWsImport(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if _, _, err := runWsm(t, "ws", "import", file); err != nil {
+	if _, _, err := runMultiroot(t, "ws", "import", file); err != nil {
 		t.Fatal(err)
 	}
 	w, err := workspace.NewStore(filepath.Dir(e.workspaceFile("x"))).Get("my-shop")
@@ -223,7 +223,7 @@ func TestWsImport(t *testing.T) {
 		t.Errorf("repos = %+v", w.Repos)
 	}
 
-	if _, _, err := runWsm(t, "ws", "import", file, "--name", "store"); err != nil {
+	if _, _, err := runMultiroot(t, "ws", "import", file, "--name", "store"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(e.workspaceFile("store")); err != nil {

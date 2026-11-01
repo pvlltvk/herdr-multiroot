@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pvlltvk/wsm/internal/adapter"
-	"github.com/pvlltvk/wsm/internal/workspace"
+	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
 var startNow = time.Date(2026, 11, 1, 15, 4, 5, 0, time.UTC)
@@ -229,7 +229,7 @@ func TestStart_RunsAgentInNewTab_WhenNoStoredWorkspaceID(t *testing.T) {
 		[]string{"tab", "rename", "w1:t1", "home"},
 		[]string{
 			"tab", "create", "--workspace", "w1", "--cwd", primary, "--label", "t1", "--no-focus",
-			"--env", "WSM_TASK_ID=" + stored.ID, "--env", "A=1", "--env", "B=2",
+			"--env", "MULTIROOT_TASK_ID=" + stored.ID, "--env", "A=1", "--env", "B=2",
 			"--env", "ADAPTER_ONE=1", "--env", "ADAPTER_TWO=2",
 		},
 		[]string{"pane", "run", "w1:p2", adapter.ShellJoin(fake.launch.Argv)},
@@ -307,7 +307,7 @@ func TestStart_ReusesListedWorkspace_WhenStoredIDStillListed(t *testing.T) {
 		[]string{"workspace", "list"},
 		[]string{
 			"tab", "create", "--workspace", "w1", "--cwd", "/src/shop", "--label", "t1", "--no-focus",
-			"--env", "WSM_TASK_ID=" + id, "--env", "A=1", "--env", "B=2",
+			"--env", "MULTIROOT_TASK_ID=" + id, "--env", "A=1", "--env", "B=2",
 		},
 		[]string{"pane", "run", "w1:p2", adapter.ShellJoin(fake.launch.Argv)},
 	)

@@ -1,4 +1,4 @@
-// Package ui holds wsm's terminal UI, shown in herdr's popup pane.
+// Package ui holds multiroot's terminal UI, shown in herdr's popup pane.
 package ui
 
 import (
@@ -11,8 +11,8 @@ import (
 	tea "charm.land/bubbletea/v2"
 	"charm.land/huh/v2"
 
-	"github.com/pvlltvk/wsm/internal/task"
-	"github.com/pvlltvk/wsm/internal/workspace"
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
 // DefaultStartTimeout bounds a whole start from the popup.
@@ -177,9 +177,9 @@ func (m *startForm) finish(msg startedMsg) (tea.Model, tea.Cmd) {
 func (m *startForm) View() tea.View {
 	switch m.phase {
 	case phaseHint:
-		return tea.NewView("No workspaces yet.\n\nAdd one from a shell:\n  wsm ws add <name> <repo-path>...\n\nPress any key to close.")
+		return tea.NewView("No workspaces yet.\n\nAdd one from a shell:\n  multiroot ws add <name> <repo-path>...\n\nPress any key to close.")
 	case phaseForm:
-		return tea.NewView("wsm · start a task\n\n" + m.form.View())
+		return tea.NewView("multiroot · start a task\n\n" + m.form.View())
 	case phaseStarting:
 		return tea.NewView(fmt.Sprintf("%s Starting %s in %s…", m.spinner.View(), m.name, m.ws))
 	default:

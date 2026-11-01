@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/pvlltvk/wsm/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
 )
 
 func finishHerdrBin(t *testing.T, agentStatus string) string {
@@ -51,7 +51,7 @@ func tabCloseLines(t *testing.T, log string) []string {
 
 func stateTasks(t *testing.T, e testEnv) []task.Task {
 	t.Helper()
-	st, err := task.NewStore(filepath.Join(e.state, "wsm")).Load()
+	st, err := task.NewStore(e.stateDir()).Load()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +63,7 @@ func TestFinishRefusesBusyAgent_WithoutForce(t *testing.T) {
 	log := finishHerdrBin(t, "working")
 	seedLsTasks(t, e, lsTask("aaaa1111", "shop", "fix-auth", "w1:t2", "w1:p2"))
 
-	_, _, err := runWsm(t, "finish", "shop", "fix-auth")
+	_, _, err := runMultiroot(t, "finish", "shop", "fix-auth")
 
 	if err == nil || !strings.Contains(err.Error(), "--force") {
 		t.Fatalf("err = %v, want error mentioning --force", err)
@@ -84,7 +84,7 @@ func TestFinishForce_ClosesTabAndRemovesTask(t *testing.T) {
 		lsTask("bbbb2222", "shop", "add-cache", "w1:t1", "w1:p1"),
 	)
 
-	out, _, err := runWsm(t, "finish", "shop", "fix-auth", "--force")
+	out, _, err := runMultiroot(t, "finish", "shop", "fix-auth", "--force")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestFinish_ClosesIdleAgentWithoutForce(t *testing.T) {
 	log := finishHerdrBin(t, "idle")
 	seedLsTasks(t, e, lsTask("aaaa1111", "shop", "fix-auth", "w1:t2", "w1:p2"))
 
-	out, _, err := runWsm(t, "finish", "shop", "fix-auth")
+	out, _, err := runMultiroot(t, "finish", "shop", "fix-auth")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +127,7 @@ func TestFinishFailsNamingTask_WhenTaskIsUnknown(t *testing.T) {
 	finishHerdrBin(t, "idle")
 	seedLsTasks(t, e, lsTask("aaaa1111", "shop", "fix-auth", "w1:t2", "w1:p2"))
 
-	_, _, err := runWsm(t, "finish", "shop", "nope")
+	_, _, err := runMultiroot(t, "finish", "shop", "nope")
 
 	if err == nil || !strings.Contains(err.Error(), "nope") {
 		t.Fatalf("err = %v, want error naming the task", err)

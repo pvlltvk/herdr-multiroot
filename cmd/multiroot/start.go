@@ -5,7 +5,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/pvlltvk/wsm/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
 )
 
 func newStartCmd() *cobra.Command {

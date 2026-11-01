@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pvlltvk/wsm/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 )
 
 // linkPlugin installs the manifest and the built binary as a linked plugin.
@@ -29,11 +29,11 @@ func (e *env) linkPlugin() {
 	if err := os.WriteFile(filepath.Join(dir, "herdr-plugin.toml"), manifest, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	bin, err := os.ReadFile(wsmBin)
+	bin, err := os.ReadFile(binPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "bin", "wsm"), bin, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "bin", "multiroot"), bin, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	e.herdrCmd("plugin", "link", dir)
@@ -55,16 +55,16 @@ func TestPlugin(t *testing.T) {
 
 	t.Run("no popup without the action", func(t *testing.T) {
 		e := setup(t)
-		if err := e.herdr.OpenPluginPane(ctx, "wsm", "ui"); err != nil {
+		if err := e.herdr.OpenPluginPane(ctx, "multiroot", "ui"); err != nil {
 			t.Fatalf("first popup: %v", err)
 		}
 	})
 
 	t.Run("action opens the popup", func(t *testing.T) {
 		e := setup(t)
-		e.herdrCmd("plugin", "action", "invoke", "wsm.open")
+		e.herdrCmd("plugin", "action", "invoke", "multiroot.open")
 		eventually(t, 5*time.Second, "popup to open", func() bool {
-			return errors.Is(e.herdr.OpenPluginPane(ctx, "wsm", "ui"), herdr.ErrUIBusy)
+			return errors.Is(e.herdr.OpenPluginPane(ctx, "multiroot", "ui"), herdr.ErrUIBusy)
 		})
 	})
 }
@@ -76,13 +76,13 @@ func TestPluginForm(t *testing.T) {
 	ctx := context.Background()
 	api := e.gitRepo("api")
 	web := e.gitRepo("web")
-	e.mustWsm("ws", "add", "shop", api, web)
+	e.mustMultiroot("ws", "add", "shop", api, web)
 
 	ws, err := e.herdr.CreateWorkspace(ctx, herdr.CreateOpts{Cwd: e.dir, Label: "x", Focus: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := e.herdr.RunInPane(ctx, ws.RootPane.ID, wsmBin); err != nil {
+	if err := e.herdr.RunInPane(ctx, ws.RootPane.ID, binPath); err != nil {
 		t.Fatal(err)
 	}
 	var screen string

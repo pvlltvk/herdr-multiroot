@@ -7,7 +7,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/pvlltvk/wsm/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 )
 
 type statusAgent struct {

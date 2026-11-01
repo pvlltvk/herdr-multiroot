@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pvlltvk/wsm/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
 )
 
 const (
@@ -52,7 +52,7 @@ esac
 
 func seedLsTasks(t *testing.T, e testEnv, tasks ...task.Task) {
 	t.Helper()
-	err := task.NewStore(filepath.Join(e.state, "wsm")).Update(func(st *task.State) error {
+	err := task.NewStore(e.stateDir()).Update(func(st *task.State) error {
 		st.Tasks = append(st.Tasks, tasks...)
 		return nil
 	})
@@ -79,7 +79,7 @@ func TestLsJSON(t *testing.T) {
 		lsTask("bbbb2222", "shop", "add-cache", "w1:t1", "w1:p1"),
 	)
 
-	out, _, err := runWsm(t, "ls", "--json")
+	out, _, err := runMultiroot(t, "ls", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +108,7 @@ func TestLsJSONHasExactlyTheDocumentedKeys(t *testing.T) {
 	liveHerdr(t)
 	seedLsTasks(t, e, lsTask("aaaa1111", "shop", "fix-auth", "w1:t2", "w1:p2"))
 
-	out, _, err := runWsm(t, "ls", "--json")
+	out, _, err := runMultiroot(t, "ls", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestLsJSONPrintsEmptyArray_WhenNoTasks(t *testing.T) {
 	newTestEnv(t)
 	liveHerdr(t)
 
-	out, _, err := runWsm(t, "ls", "--json")
+	out, _, err := runMultiroot(t, "ls", "--json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestLsTable(t *testing.T) {
 		lsTask("aaaa1111", "shop", "fix-auth", "w1:t2", "w1:p2"),
 	)
 
-	out, _, err := runWsm(t, "ls")
+	out, _, err := runMultiroot(t, "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,12 +188,12 @@ func TestLsHintsAtStart_WhenNoTasks(t *testing.T) {
 	newTestEnv(t)
 	liveHerdr(t)
 
-	out, _, err := runWsm(t, "ls")
+	out, _, err := runMultiroot(t, "ls")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "wsm start") {
-		t.Errorf("output %q does not mention wsm start", out)
+	if !strings.Contains(out, "multiroot start") {
+		t.Errorf("output %q does not mention multiroot start", out)
 	}
 }
 
@@ -203,9 +203,9 @@ func TestLsFailsNamingHerdr_WhenBinaryIsMissing(t *testing.T) {
 	t.Setenv("HERDR_BIN_PATH", filepath.Join(t.TempDir(), "nonexistent"))
 
 	for _, args := range [][]string{{"ls"}, {"ls", "--json"}} {
-		_, _, err := runWsm(t, args...)
+		_, _, err := runMultiroot(t, args...)
 		if err == nil || !strings.Contains(err.Error(), "herdr") {
-			t.Errorf("wsm %v: err = %v, want error mentioning herdr", args, err)
+			t.Errorf("multiroot %v: err = %v, want error mentioning herdr", args, err)
 		}
 	}
 }
@@ -215,7 +215,7 @@ func TestLsFailsNamingServer_WhenServerIsDown(t *testing.T) {
 	seedLsTasks(t, e, lsTask("aaaa1111", "shop", "fix-auth", "w1:t2", "w1:p2"))
 	fakeHerdrBin(t, "cat >&2 <<'EOF_JSON'\n"+lsServerDown+"\nEOF_JSON\nexit 1\n")
 
-	out, _, err := runWsm(t, "ls")
+	out, _, err := runMultiroot(t, "ls")
 	if err == nil || !strings.Contains(err.Error(), "server") {
 		t.Fatalf("err = %v, want error mentioning the server", err)
 	}

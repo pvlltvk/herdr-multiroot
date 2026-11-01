@@ -12,14 +12,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pvlltvk/wsm/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 )
 
-// writeWorkspace writes a workspace file directly, for fields `wsm ws add`
+// writeWorkspace writes a workspace file directly, for fields `multiroot ws add`
 // does not take (notes, env).
 func (e *env) writeWorkspace(name, body string) {
 	e.t.Helper()
-	dir := e.path("c", "wsm", "workspaces")
+	dir := e.workspacesDir()
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		e.t.Fatal(err)
 	}
@@ -61,7 +61,7 @@ path = %q
 path = %q
 `, notes, out, api, web))
 
-	e.mustWsm("start", "shop", "t1")
+	e.mustMultiroot("start", "shop", "t1")
 	eventually(t, 10*time.Second, "fake claude to start", func() bool { _, err := os.Stat(out); return err == nil })
 	got, err := readKV(out)
 	if err != nil {
@@ -84,7 +84,7 @@ path = %q
 	for _, kv := range got["env"] {
 		env[kv] = true
 	}
-	for _, kv := range []string{"WSM_TASK_ID=" + tk.ID, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1", "FOO=bar baz"} {
+	for _, kv := range []string{"MULTIROOT_TASK_ID=" + tk.ID, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1", "FOO=bar baz"} {
 		if !env[kv] {
 			t.Errorf("claude env lacks %q", kv)
 		}
@@ -102,7 +102,7 @@ path = %q
 		t.Errorf("t1 is not focused after start")
 	}
 
-	_, stderr, err := e.wsm("start", "shop", "t2", "--no-focus")
+	_, stderr, err := e.multiroot("start", "shop", "t2", "--no-focus")
 	if err != nil {
 		t.Fatalf("second start: %v\n%s", err, stderr)
 	}
@@ -114,10 +114,10 @@ path = %q
 		t.Errorf("after --no-focus start, tabs = %+v; want t2 present and t1 still focused", tabs)
 	}
 
-	if _, _, err := e.wsm("start", "shop", "t1"); err == nil {
+	if _, _, err := e.multiroot("start", "shop", "t1"); err == nil {
 		t.Error("duplicate task name should fail")
 	}
-	_, stderr, err = e.wsm("start", "shop", "t3", "--isolate")
+	_, stderr, err = e.multiroot("start", "shop", "t3", "--isolate")
 	if err == nil || !strings.Contains(stderr, "not supported yet") {
 		t.Errorf("--isolate: err = %v, stderr = %q; want a 'not supported yet' failure", err, stderr)
 	}
@@ -130,7 +130,7 @@ path = %q
 func TestStartConcurrent(t *testing.T) {
 	e := newEnv(t)
 	api := e.gitRepo("api")
-	e.mustWsm("ws", "add", "shop", api)
+	e.mustMultiroot("ws", "add", "shop", api)
 
 	parallel := func(names ...string) []error {
 		errs := make([]error, len(names))
@@ -139,7 +139,7 @@ func TestStartConcurrent(t *testing.T) {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				_, stderr, err := e.wsm("start", "shop", n, "--no-focus")
+				_, stderr, err := e.multiroot("start", "shop", n, "--no-focus")
 				if err != nil {
 					errs[i] = fmt.Errorf("%w: %s", err, stderr)
 				}

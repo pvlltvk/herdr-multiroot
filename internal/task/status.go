@@ -6,7 +6,7 @@ import (
 	"slices"
 )
 
-// Task statuses wsm derives itself; the others are herdr agent statuses.
+// Task statuses multiroot derives itself; the others are herdr agent statuses.
 const (
 	StatusStopped = "stopped"
 	StatusClosed  = "closed"

@@ -247,7 +247,7 @@ func (c *Client) ListAgents(ctx context.Context) ([]Agent, error) {
 	return res.Agents, err
 }
 
-// OpenPluginPane opens a plugin's pane entrypoint (a popup for wsm).
+// OpenPluginPane opens a plugin's pane entrypoint (a popup for multiroot).
 func (c *Client) OpenPluginPane(ctx context.Context, pluginID, entrypoint string) error {
 	return c.call(ctx, nil, "plugin", "pane", "open", "--plugin", pluginID, "--entrypoint", entrypoint)
 }

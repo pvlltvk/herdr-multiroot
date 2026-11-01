@@ -7,7 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/pvlltvk/wsm/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
 )
 
 type lsEntry struct {
@@ -72,7 +72,7 @@ func printLsJSON(cmd *cobra.Command, list []task.TaskStatus) error {
 
 func printLsTable(cmd *cobra.Command, list []task.TaskStatus) error {
 	if len(list) == 0 {
-		_, err := fmt.Fprintln(cmd.OutOrStdout(), "No tasks yet. Start one with: wsm start <workspace> <task>")
+		_, err := fmt.Fprintln(cmd.OutOrStdout(), "No tasks yet. Start one with: multiroot start <workspace> <task>")
 		return err
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)

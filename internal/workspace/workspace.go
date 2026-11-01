@@ -11,7 +11,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/pvlltvk/wsm/internal/gitx"
+	"github.com/pvlltvk/herdr-multiroot/internal/gitx"
 )
 
 // Repo is one repository of a workspace.

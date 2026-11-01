@@ -8,9 +8,9 @@ import (
 	"slices"
 	"time"
 
-	"github.com/pvlltvk/wsm/internal/adapter"
-	"github.com/pvlltvk/wsm/internal/herdr"
-	"github.com/pvlltvk/wsm/internal/workspace"
+	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
 const homeTabLabel = "home"
