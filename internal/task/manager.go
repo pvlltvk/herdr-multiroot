@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
+	"github.com/pvlltvk/wsm/internal/adapter"
 	"github.com/pvlltvk/wsm/internal/herdr"
 	"github.com/pvlltvk/wsm/internal/workspace"
 )
@@ -23,7 +25,8 @@ type Manager struct {
 	Store      *Store
 	Workspaces WorkspaceSource
 	Herdr      *herdr.Client
-	Now        func() time.Time // nil means time.Now
+	Now        func() time.Time           // nil means time.Now
+	Adapters   map[string]adapter.Adapter // nil means adapter.Builtin()
 }
 
 // Open makes sure the herdr workspace for name exists and focuses it. It
@@ -72,12 +75,7 @@ func (m *Manager) createWorkspace(ctx context.Context, w workspace.Workspace, fo
 	if err != nil {
 		return "", err
 	}
-	env := make([]string, 0, len(w.Env))
-	for k, v := range w.Env {
-		env = append(env, k+"="+v)
-	}
-	slices.Sort(env)
-	created, err := m.Herdr.CreateWorkspace(ctx, herdr.CreateOpts{Cwd: dir, Label: w.Name, Env: env, Focus: focus})
+	created, err := m.Herdr.CreateWorkspace(ctx, herdr.CreateOpts{Cwd: dir, Label: w.Name, Env: envList(w.Env), Focus: focus})
 	if err != nil {
 		return "", err
 	}
@@ -96,4 +94,14 @@ func (m *Manager) createWorkspace(ctx context.Context, w workspace.Workspace, fo
 		return "", err
 	}
 	return id, nil
+}
+
+// envList renders env as KEY=value entries sorted by key.
+func envList(env map[string]string) []string {
+	keys := slices.Sorted(maps.Keys(env))
+	list := make([]string, len(keys))
+	for i, k := range keys {
+		list[i] = k + "=" + env[k]
+	}
+	return list
 }
