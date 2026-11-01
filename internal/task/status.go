@@ -1,0 +1,107 @@
+package task
+
+import (
+	"cmp"
+	"context"
+	"slices"
+)
+
+// Task statuses wsm derives itself; the others are herdr agent statuses.
+const (
+	StatusStopped = "stopped"
+	StatusClosed  = "closed"
+)
+
+// TaskStatus is a task with its live status.
+type TaskStatus struct {
+	Task
+	Status string
+}
+
+// Status reports the live status of every task, most urgent first. It only
+// reads, so it does not take the ops lock.
+func (m *Manager) Status(ctx context.Context) ([]TaskStatus, error) {
+	st, err := m.Store.Load()
+	if err != nil {
+		return nil, err
+	}
+	if len(st.Tasks) == 0 {
+		return nil, nil
+	}
+
+	workspaces, err := m.Herdr.ListWorkspaces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	listed := map[string]bool{}
+	for _, w := range workspaces {
+		listed[w.ID] = true
+	}
+
+	var wanted []string
+	for _, t := range st.Tasks {
+		if id := t.Herdr.WorkspaceID; listed[id] && !slices.Contains(wanted, id) {
+			wanted = append(wanted, id)
+		}
+	}
+	tabs := map[string]bool{}
+	for _, id := range wanted {
+		list, err := m.Herdr.ListTabs(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		for _, tab := range list {
+			tabs[tab.ID] = true
+		}
+	}
+
+	agents, err := m.Herdr.ListAgents(ctx)
+	if err != nil {
+		return nil, err
+	}
+	agentStatus := map[string]string{}
+	for _, a := range agents {
+		agentStatus[a.PaneID] = a.AgentStatus
+	}
+
+	out := make([]TaskStatus, 0, len(st.Tasks))
+	for _, t := range st.Tasks {
+		status := StatusClosed
+		if h := t.Herdr; listed[h.WorkspaceID] && tabs[h.TabID] {
+			status = StatusStopped
+			if s, ok := agentStatus[h.PaneID]; ok {
+				status = s
+			}
+		}
+		out = append(out, TaskStatus{Task: t, Status: status})
+	}
+	slices.SortFunc(out, func(a, b TaskStatus) int {
+		return cmp.Or(
+			cmp.Compare(statusRank(a.Status), statusRank(b.Status)),
+			cmp.Compare(a.Workspace, b.Workspace),
+			cmp.Compare(a.Name, b.Name),
+		)
+	})
+	return out, nil
+}
+
+// statusRank orders statuses by how much attention they need. Unrecognised
+// statuses rank with unknown.
+func statusRank(status string) int {
+	switch status {
+	case "blocked":
+		return 0
+	case "done":
+		return 1
+	case "working":
+		return 2
+	case "idle":
+		return 3
+	case StatusStopped:
+		return 5
+	case StatusClosed:
+		return 6
+	default:
+		return 4
+	}
+}
