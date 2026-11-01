@@ -1,0 +1,12 @@
+// workspace for the shop
+{
+	/* folders block */
+	"folders": [
+		{ "path": "api", "name": "backend", }, // named, relative
+		{ "path": "libs/web" },
+		{ "path": "/opt/abs/repo", "name": "abs", },
+	],
+	"settings": {
+		"editor.tabSize": 2, // trailing comma follows
+	},
+}

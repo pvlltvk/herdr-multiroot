@@ -1,0 +1,123 @@
+package workspace
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+
+	"github.com/BurntSushi/toml"
+)
+
+var (
+	ErrNotFound = errors.New("workspace not found")
+	ErrExists   = errors.New("workspace already exists")
+)
+
+// Store keeps one <name>.toml file per workspace in a directory.
+type Store struct {
+	dir string
+}
+
+// NewStore returns a store for dir; the directory is created on first write.
+func NewStore(dir string) *Store {
+	return &Store{dir: dir}
+}
+
+func (s *Store) path(name string) string {
+	return filepath.Join(s.dir, name+".toml")
+}
+
+// List returns all workspaces sorted by name.
+func (s *Store) List() ([]Workspace, error) {
+	entries, err := os.ReadDir(s.dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var list []Workspace
+	for _, e := range entries {
+		name, ok := strings.CutSuffix(e.Name(), ".toml")
+		if !ok || e.IsDir() {
+			continue
+		}
+		w, err := s.load(name)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, w)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Name < list[j].Name })
+	return list, nil
+}
+
+// Get loads one workspace.
+func (s *Store) Get(name string) (Workspace, error) {
+	if err := ValidName(name); err != nil {
+		return Workspace{}, err
+	}
+	return s.load(name)
+}
+
+func (s *Store) load(name string) (Workspace, error) {
+	var w Workspace
+	if _, err := toml.DecodeFile(s.path(name), &w); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return Workspace{}, fmt.Errorf("%w: %s", ErrNotFound, name)
+		}
+		return Workspace{}, fmt.Errorf("%s: %w", s.path(name), err)
+	}
+	if w.Name == "" {
+		w.Name = name
+	}
+	return w, nil
+}
+
+// Create validates w and writes it as a new workspace.
+func (s *Store) Create(ctx context.Context, w Workspace) error {
+	if w.DefaultAgent == "" {
+		w.DefaultAgent = "claude"
+	}
+	if err := w.Validate(ctx); err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(w); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+		return err
+	}
+	f, err := os.OpenFile(s.path(w.Name), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644)
+	if errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%w: %s", ErrExists, w.Name)
+	}
+	if err != nil {
+		return err
+	}
+	if _, err := f.Write(buf.Bytes()); err != nil {
+		_ = f.Close()
+		_ = os.Remove(f.Name())
+		return err
+	}
+	return f.Close()
+}
+
+// Remove deletes a workspace's file.
+func (s *Store) Remove(name string) error {
+	if err := ValidName(name); err != nil {
+		return err
+	}
+	err := os.Remove(s.path(name))
+	if errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %s", ErrNotFound, name)
+	}
+	return err
+}

@@ -1,0 +1,6 @@
+{
+	"folders": [
+		{ "path": "ok" },
+		{ "uri": "vscode-remote://ssh-remote+host/srv/repo" }
+	]
+}
