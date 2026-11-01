@@ -1,0 +1,48 @@
+//go:build integration
+
+package itest
+
+import (
+	"testing"
+	"time"
+)
+
+func TestFinish(t *testing.T) {
+	e := newEnv(t)
+	api := e.gitRepo("api")
+	e.mustWsm("ws", "add", "shop", api)
+	e.mustWsm("start", "shop", "t1", "--no-focus")
+	e.mustWsm("start", "shop", "t2", "--no-focus")
+	eventually(t, 10*time.Second, "t1 agent to appear", func() bool { return e.statusOf("t1") == "unknown" })
+
+	st := e.state()
+	wsID := st.Workspaces["shop"].HerdrWorkspaceID
+
+	e.mustWsm("finish", "shop", "t1")
+	if tabs := e.tabsByLabel(wsID); len(tabs["t1"]) != 0 {
+		t.Errorf("t1 tab still open: %+v", tabs)
+	}
+	if e.state().Find("shop", "t1") != nil {
+		t.Error("t1 still in state after finish")
+	}
+	for _, en := range e.ls() {
+		if en.Task == "t1" {
+			t.Errorf("ls still lists t1: %+v", en)
+		}
+	}
+	if _, err := e.herdr.ListTabs(t.Context(), wsID); err != nil {
+		t.Fatalf("workspace gone after finishing one task: %v", err)
+	}
+
+	t2 := e.state().Find("shop", "t2")
+	e.herdrCmd("tab", "close", t2.Herdr.TabID)
+	eventually(t, 10*time.Second, "t2 to become closed", func() bool { return e.statusOf("t2") == "closed" })
+	e.mustWsm("finish", "shop", "t2")
+	if e.state().Find("shop", "t2") != nil {
+		t.Error("closed t2 still in state after finish")
+	}
+
+	if _, _, err := e.wsm("finish", "shop", "nope"); err == nil {
+		t.Error("finishing an unknown task should fail")
+	}
+}

@@ -25,7 +25,24 @@ func (m *Manager) Status(ctx context.Context) ([]TaskStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(st.Tasks) == 0 {
+	out, err := m.liveStatuses(ctx, st.Tasks)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(out, func(a, b TaskStatus) int {
+		return cmp.Or(
+			cmp.Compare(statusRank(a.Status), statusRank(b.Status)),
+			cmp.Compare(a.Workspace, b.Workspace),
+			cmp.Compare(a.Name, b.Name),
+		)
+	})
+	return out, nil
+}
+
+// liveStatuses looks up the live status of each task in herdr, in the order
+// given.
+func (m *Manager) liveStatuses(ctx context.Context, tasks []Task) ([]TaskStatus, error) {
+	if len(tasks) == 0 {
 		return nil, nil
 	}
 
@@ -39,7 +56,7 @@ func (m *Manager) Status(ctx context.Context) ([]TaskStatus, error) {
 	}
 
 	var wanted []string
-	for _, t := range st.Tasks {
+	for _, t := range tasks {
 		if id := t.Herdr.WorkspaceID; listed[id] && !slices.Contains(wanted, id) {
 			wanted = append(wanted, id)
 		}
@@ -64,8 +81,8 @@ func (m *Manager) Status(ctx context.Context) ([]TaskStatus, error) {
 		agentStatus[a.PaneID] = a.AgentStatus
 	}
 
-	out := make([]TaskStatus, 0, len(st.Tasks))
-	for _, t := range st.Tasks {
+	out := make([]TaskStatus, 0, len(tasks))
+	for _, t := range tasks {
 		status := StatusClosed
 		if h := t.Herdr; listed[h.WorkspaceID] && tabs[h.TabID] {
 			status = StatusStopped
@@ -75,13 +92,6 @@ func (m *Manager) Status(ctx context.Context) ([]TaskStatus, error) {
 		}
 		out = append(out, TaskStatus{Task: t, Status: status})
 	}
-	slices.SortFunc(out, func(a, b TaskStatus) int {
-		return cmp.Or(
-			cmp.Compare(statusRank(a.Status), statusRank(b.Status)),
-			cmp.Compare(a.Workspace, b.Workspace),
-			cmp.Compare(a.Name, b.Name),
-		)
-	})
 	return out, nil
 }
 
