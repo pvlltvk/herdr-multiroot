@@ -1,0 +1,219 @@
+package ui
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+
+	"github.com/pvlltvk/wsm/internal/task"
+	"github.com/pvlltvk/wsm/internal/workspace"
+)
+
+type startRecorder struct {
+	mu    sync.Mutex
+	calls []task.StartOpts
+	res   task.StartResult
+	err   error
+	block chan struct{}
+}
+
+func (r *startRecorder) start(ctx context.Context, o task.StartOpts) (task.StartResult, error) {
+	r.mu.Lock()
+	r.calls = append(r.calls, o)
+	r.mu.Unlock()
+	if r.block != nil {
+		<-r.block
+	}
+	return r.res, r.err
+}
+
+func (r *startRecorder) count() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.calls)
+}
+
+func shop() []workspace.Workspace {
+	return []workspace.Workspace{
+		{Name: "shop", DefaultAgent: "claude", Repos: []workspace.Repo{{Path: "/src/api"}, {Path: "/src/web"}}},
+		{Name: "ops", Repos: []workspace.Repo{{Path: "/src/infra"}}},
+	}
+}
+
+func press(s string) tea.KeyPressMsg {
+	switch s {
+	case "esc":
+		return tea.KeyPressMsg{Code: tea.KeyEscape}
+	case "enter":
+		return tea.KeyPressMsg{Code: tea.KeyEnter}
+	}
+	r := []rune(s)[0]
+	return tea.KeyPressMsg{Code: r, Text: s}
+}
+
+func isQuit(cmd tea.Cmd) bool {
+	if cmd == nil {
+		return false
+	}
+	_, ok := cmd().(tea.QuitMsg)
+	return ok
+}
+
+func view(m tea.Model) string {
+	return m.View().Content
+}
+
+func TestStartFormHintWithoutWorkspaces(t *testing.T) {
+	r := &startRecorder{}
+	m := newStartForm(StartFormOptions{Start: r.start})
+	if v := view(m); !strings.Contains(v, "wsm ws add") {
+		t.Errorf("view %q should explain how to add a workspace", v)
+	}
+	_, cmd := m.Update(press("x"))
+	if !isQuit(cmd) {
+		t.Error("any key should close the hint")
+	}
+	if r.count() != 0 {
+		t.Error("start called from the hint screen")
+	}
+}
+
+func TestStartFormListsWorkspaces(t *testing.T) {
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: (&startRecorder{}).start})
+	m.Init()
+	v := view(m)
+	for _, want := range []string{"shop", "ops"} {
+		if !strings.Contains(v, want) {
+			t.Errorf("form view lacks workspace %q:\n%s", want, v)
+		}
+	}
+}
+
+func TestStartFormEscCancels(t *testing.T) {
+	r := &startRecorder{}
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
+	m.Init()
+	_, cmd := m.Update(press("esc"))
+	if !isQuit(cmd) {
+		t.Fatal("esc should close the form")
+	}
+	if r.count() != 0 {
+		t.Error("esc must not start a task")
+	}
+}
+
+func TestStartFormSubmitStartsWithFormValues(t *testing.T) {
+	r := &startRecorder{res: task.StartResult{Task: task.Task{Name: "t1"}}}
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
+	m.ws, m.name, m.agent = "shop", "t1", ""
+	cmd := m.submit()
+	if !strings.Contains(view(m), "t1") {
+		t.Errorf("starting view should name the task: %q", view(m))
+	}
+	msg := runStart(t, cmd)
+	want := task.StartOpts{Workspace: "shop", Task: "t1", Agent: "", Focus: true}
+	if r.count() != 1 || r.calls[0] != want {
+		t.Fatalf("start calls = %+v, want [%+v]", r.calls, want)
+	}
+	if _, cmd := m.Update(msg); !isQuit(cmd) {
+		t.Error("a successful start without warnings should close the popup")
+	}
+}
+
+func TestStartFormErrorStaysUntilKey(t *testing.T) {
+	r := &startRecorder{err: errors.New("task \"t1\" already exists")}
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
+	m.ws, m.name = "shop", "t1"
+	msg := runStart(t, m.submit())
+	if _, cmd := m.Update(msg); isQuit(cmd) {
+		t.Fatal("an error must stay on screen")
+	}
+	if v := view(m); !strings.Contains(v, "already exists") {
+		t.Errorf("view %q should show the error", v)
+	}
+	if _, cmd := m.Update(press("x")); !isQuit(cmd) {
+		t.Error("a key should close the error view")
+	}
+}
+
+func TestStartFormWarningsStayUntilKey(t *testing.T) {
+	r := &startRecorder{res: task.StartResult{Warnings: []string{"checkouts are shared with other task(s) t0"}}}
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
+	m.ws, m.name = "shop", "t1"
+	msg := runStart(t, m.submit())
+	if _, cmd := m.Update(msg); isQuit(cmd) {
+		t.Fatal("warnings must stay on screen")
+	}
+	if v := view(m); !strings.Contains(v, "shared") {
+		t.Errorf("view %q should show the warning", v)
+	}
+	if _, cmd := m.Update(press("x")); !isQuit(cmd) {
+		t.Error("a key should close the warning view")
+	}
+}
+
+func TestStartFormStalledStartTimesOut(t *testing.T) {
+	r := &startRecorder{block: make(chan struct{})}
+	t.Cleanup(func() { close(r.block) })
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start, Timeout: 50 * time.Millisecond})
+	m.ws, m.name = "shop", "t1"
+	cmd := m.submit()
+
+	if _, c := m.Update(press("x")); isQuit(c) {
+		t.Fatal("keys while starting must not close the popup")
+	}
+	msg := runStart(t, cmd)
+	if _, c := m.Update(msg); isQuit(c) {
+		t.Fatal("a timeout must stay on screen")
+	}
+	if v := view(m); !strings.Contains(v, "timed out") {
+		t.Errorf("view %q should report the timeout", v)
+	}
+}
+
+// runStart runs the start command and returns its result message, failing if
+// it does not return promptly.
+func runStart(t *testing.T, cmd tea.Cmd) tea.Msg {
+	t.Helper()
+	if cmd == nil {
+		t.Fatal("submit returned no command")
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- findStarted(cmd) }()
+	select {
+	case msg := <-done:
+		return msg
+	case <-time.After(5 * time.Second):
+		t.Fatal("start command did not return")
+		return nil
+	}
+}
+
+// findStarted runs cmd, descending into batches, and returns the startedMsg.
+func findStarted(cmd tea.Cmd) tea.Msg {
+	switch msg := cmd().(type) {
+	case startedMsg:
+		return msg
+	case tea.BatchMsg:
+		for _, c := range msg {
+			if c == nil {
+				continue
+			}
+			if m, ok := findStartedNoTick(c); ok {
+				return m
+			}
+		}
+	}
+	return nil
+}
+
+func findStartedNoTick(cmd tea.Cmd) (tea.Msg, bool) {
+	msg := cmd()
+	m, ok := msg.(startedMsg)
+	return m, ok
+}

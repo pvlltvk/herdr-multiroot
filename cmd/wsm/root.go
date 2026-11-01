@@ -1,11 +1,16 @@
 package main
 
 import (
-	"bufio"
-	"fmt"
+	"context"
+	"maps"
 	"os"
+	"slices"
 
 	"github.com/spf13/cobra"
+
+	"github.com/pvlltvk/wsm/internal/adapter"
+	"github.com/pvlltvk/wsm/internal/task"
+	"github.com/pvlltvk/wsm/internal/ui"
 )
 
 const version = "0.1.0"
@@ -35,11 +40,25 @@ func isTerminal(f *os.File) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
-// runUI is a placeholder until the start form lands.
-func runUI(cmd *cobra.Command) error {
-	if _, err := fmt.Fprintln(cmd.OutOrStdout(), "wsm: press Enter to close"); err != nil {
+// runUI shows the start form; it is what herdr's popup pane runs.
+func runUI(_ *cobra.Command) error {
+	a, err := newApp()
+	if err != nil {
 		return err
 	}
-	_, err := bufio.NewReader(cmd.InOrStdin()).ReadString('\n')
-	return err
+	list, err := a.workspaces.List()
+	if err != nil {
+		return err
+	}
+	return ui.RunStartForm(ui.StartFormOptions{
+		Workspaces: list,
+		Agents:     slices.Sorted(maps.Keys(adapter.Builtin())),
+		Start: func(ctx context.Context, o task.StartOpts) (task.StartResult, error) {
+			m, err := a.manager()
+			if err != nil {
+				return task.StartResult{}, err
+			}
+			return m.Start(ctx, o)
+		},
+	})
 }

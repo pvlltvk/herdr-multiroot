@@ -7,6 +7,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,4 +67,30 @@ func TestPlugin(t *testing.T) {
 			return errors.Is(e.herdr.OpenPluginPane(ctx, "wsm", "ui"), herdr.ErrUIBusy)
 		})
 	})
+}
+
+// Popups cannot be read through the CLI, so the form is checked in a regular
+// pane, which gets the same environment as plugin panes.
+func TestPluginForm(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	api := e.gitRepo("api")
+	web := e.gitRepo("web")
+	e.mustWsm("ws", "add", "shop", api, web)
+
+	ws, err := e.herdr.CreateWorkspace(ctx, herdr.CreateOpts{Cwd: e.dir, Label: "x", Focus: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := e.herdr.RunInPane(ctx, ws.RootPane.ID, wsmBin); err != nil {
+		t.Fatal(err)
+	}
+	var screen string
+	eventually(t, 10*time.Second, "the start form to list shop", func() bool {
+		screen, err = e.herdr.ReadPane(ctx, ws.RootPane.ID, 40)
+		return err == nil && strings.Contains(screen, "shop (2 repos)")
+	})
+	if !strings.Contains(screen, "Task name") {
+		t.Errorf("form lacks the task name field:\n%s", screen)
+	}
 }
