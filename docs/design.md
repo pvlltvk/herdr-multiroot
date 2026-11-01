@@ -1,0 +1,313 @@
+# wsm — multi-repo workspaces for herdr: MVP spec
+
+Working name: `wsm` (workspace manager). This document is meant to be handed to a coding agent for implementation.
+
+## Goal
+
+Run several independent coding agents (Claude Code and Codex CLI out of the box, others through adapters) in parallel, each bound to a task inside a **workspace**, with a live status for every agent and fast switching between them.
+
+A **workspace** means what it means in VS Code / Cursor: a named group of folders (here, git repositories). An agent started in a workspace can read and edit all of its repos. Optionally, a task runs in isolated git worktrees — one per repo of the group, all on the same branch.
+
+wsm is a **plugin for [herdr](https://herdr.dev)**, a terminal multiplexer for coding agents. herdr already provides persistent sessions, agent status detection (`idle` / `working` / `blocked` / `done` / `unknown`) rolled up per workspace and per tab, an agents list, switching, and agent resume after a restart. wsm adds what herdr lacks: groups of repositories, multi-repo worktrees, and the task lifecycle on top of them.
+
+Platforms: Linux and macOS. A single static Go binary plus a `herdr-plugin.toml` manifest.
+
+## Concept mapping
+
+| wsm | herdr | Notes |
+| --- | --- | --- |
+| Workspace (group of repos) | Workspace, label = workspace name | Created when the workspace is opened; its directory is the primary repo |
+| — | Tab `home` in that workspace | Plain shell in the primary repo, created with the workspace |
+| Task (one agent) | Tab in the workspace, label = task name | Tab directory is the primary repo or its worktree; the agent runs in the tab's root pane |
+| Task status | Tab `agent_status`, rolled up to the workspace | Read from herdr; wsm does not detect status itself |
+
+What the user sees in herdr's sidebar:
+
+```
+spaces                      tabs: home │ fix-auth │ add-cache
+● shop        ← blocked if any of its agents is blocked
+· infra
+agents (grouped)
+● shop · fix-auth    claude
+○ shop · add-cache   codex
+```
+
+wsm's own UI (a popup pane) is where workspaces and tasks are created, opened and finished. herdr's sidebar is where status is tracked and agents are switched between.
+
+## Stack
+
+- Go (latest stable). Do not use go-git; call `git` through `os/exec`.
+- TUI: Bubble Tea + Bubbles + Lip Gloss; forms via `huh`.
+- `.code-workspace` parsing (JSON with comments): `github.com/tailscale/hujson`.
+- TOML: `github.com/BurntSushi/toml` (or `pelletier/go-toml/v2`).
+- herdr is driven only through its CLI (`$HERDR_BIN_PATH`, falling back to `herdr` in `PATH`); every command used returns JSON. No direct socket access.
+- Runtime dependencies: herdr ≥ 0.9.1, git ≥ 2.20, `claude` and/or `codex` in `PATH`. Every herdr command wsm uses works on 0.9.1 except registering a resume command, which needs ≥ 0.9.2; wsm checks `herdr --version` and skips resume registration on older versions.
+
+## Storage
+
+wsm keeps its own files in XDG directories (not herdr's plugin dirs), so the CLI works outside herdr and data survives a plugin reinstall. On macOS use the same paths with fallback to `~/.config`, `~/.local/state`, `~/.local/share`.
+
+- `$XDG_CONFIG_HOME/wsm/config.toml` — global settings and custom adapters.
+- `$XDG_CONFIG_HOME/wsm/workspaces/<name>.toml` — one file per workspace.
+- `$XDG_STATE_HOME/wsm/state.json` — tasks and herdr ids; written under a file lock (`flock`), atomic rename.
+- `$XDG_DATA_HOME/wsm/worktrees/<workspace>/<task>/<repo-name>/` — isolated worktrees.
+
+## Core entities
+
+### Workspace
+
+```toml
+name = "shop"                 # slug [a-z0-9-], unique
+default_agent = "claude"      # claude | codex | <custom adapter>
+isolate = false               # default for the "isolate in worktrees" flag at task start
+notes = "~/notes/shop.md"     # optional: how the repos relate; passed to the agent at launch
+env = { FOO = "bar" }         # optional: env for every agent in the workspace
+
+[[repos]]                     # the first repo is primary (the agent's working directory)
+path = "~/code/shop-api"
+name = "api"                  # optional, defaults to the directory basename; unique within the workspace
+copy = [".env", ".env.local"] # optional: untracked files copied into a new worktree
+setup = ["npm ci"]            # optional: commands run in a new worktree, in order
+
+[[repos]]
+path = "~/code/shop-web"
+```
+
+`name` is the folder name under the task's worktree directory, so two repos with the same basename need explicit names.
+
+### Task
+
+Stored in `state.json`. A task outlives its tab: closing the tab or restarting herdr does not delete it; only "finish" does.
+
+- `id` — short unique id.
+- `workspace`, `task` (slug, unique within the workspace), `agent` (adapter name).
+- `isolated` (bool), `branch` = `wsm/<workspace>/<task>` (if isolated), `base` — base ref per repo.
+- `dirs` — the primary dir and extra dirs the agent was launched with (repos or worktrees).
+- `agent_session_id` — last session id reported by the agent's hook (Claude), used for resume.
+- `herdr` — `{workspace_id, tab_id, pane_id}` of the open tab, empty when closed.
+- `created_at`, `updated_at`.
+
+Per workspace, state also holds the herdr `workspace_id` once the workspace has been opened.
+
+**Identity rule:** map tasks to herdr by stored ids (verified stable across closing other workspaces and across a herdr restart), with the labels `<workspace>` / `<task>` as a fallback for reconciliation. Never rely on env vars inside panes: herdr does not restore them after a restart.
+
+## Starting a task
+
+Form: task name (required, slug, unique within the workspace), adapter (default: the workspace's `default_agent`), "isolate in worktrees" (default: the workspace's `isolate`), base ref (default: current HEAD of each repo; only when isolated).
+
+1. **Worktrees (if isolated).** For each repo: `git -C <repo> worktree add <wt_root>/<ws>/<task>/<repo-name> -b wsm/<ws>/<task> <base>`, then copy the `copy` files that exist, then run `setup` commands in the worktree. If any step fails in any repo, remove the worktrees and branches already created in this attempt and show the error with the failing command's output.
+2. **Warn on shared checkouts.** If not isolated and another open task in the same workspace is also not isolated, warn that both agents will edit the same checkouts; allow continuing.
+3. **Open the workspace** if it isn't open (see below).
+4. **Create the tab:** `herdr tab create --workspace <ws_id> --cwd <primary_dir> --label <task> --env WSM_TASK_ID=<id> --env K=V… --no-focus`; read `tab.tab_id` and `root_pane.pane_id` from the JSON result.
+5. **Launch:** `herdr pane run <pane_id> "<command>"` with the command built by the adapter (shell-quoted). The pane is the user's shell, so the user is back at a prompt when the agent exits.
+6. Save the task, then focus the tab (`herdr tab focus`) unless started from the CLI with `--no-focus`.
+
+New worktree paths trigger the agent's folder-trust prompt (Claude and Codex). herdr shows it as `blocked`; the user accepts it once per task. wsm does not pre-trust paths in the MVP (for Codex, `-c 'projects."<path>".trust_level="trusted"'` was tried and does not skip the prompt).
+
+## Resume after a herdr restart
+
+herdr relaunches a pane's agent after a restart if a reporter registered a resume command for it. Rules (herdr ≥ 0.9.2, verified on 0.9.5):
+
+- The reporter must **hold the pane**: register with `herdr pane report-agent <pane> --source wsm --agent <name> --state <state> --seq <n> [--agent-session-id <id>] -- <resume argv>`. `report-agent-session` with a resume argv is rejected (`resume_not_accepted`) unless the source already holds the pane.
+- Holding the pane does **not** override status: herdr keeps detecting the state from the screen (verified: wsm reported `working` while the screen showed a trust prompt; status stayed `blocked`).
+- `--seq` must increase with every report from the source, across restarts too: use Unix time in nanoseconds.
+- A registration is cleared when the pane returns to an idle shell (the user quit the agent) or on `release-agent`. Claiming before the agent process is running is therefore useless: it is cleared immediately.
+- Resume argv: first word a plain command on `PATH`, no apostrophes or control characters, ≤ 64 args, ≤ 8 KiB. Env is not restored, so the argv carries it: `env WSM_TASK_ID=<id> K=V … claude --resume <id> --add-dir …`.
+- When herdr's own Claude integration is installed, it reports only a session id (from a `SessionStart` hook, source `herdr:claude`) and herdr builds a plain resume command from it. A later wsm registration wins (verified: wsm's argv with `--add-dir` ran after a restart although the integration had reported first).
+
+**Claude Code:** wsm launches Claude with an extra settings layer, `claude --settings <state>/claude-hooks.json …`, containing one `SessionStart` hook: `<abs path to wsm> hook claude-session`. The hook runs inside the pane (it inherits `HERDR_PANE_ID`, `HERDR_SOCKET_PATH`, `WSM_TASK_ID`), reads `session_id` from the payload on stdin, and registers `env … claude --resume <session_id> --add-dir …` as above. This also covers `/clear` and other session switches, because `SessionStart` fires again. Hooks passed through `--settings` were verified to fire per launch without touching `~/.claude`. To land after herdr's integration (both hooks fire on `SessionStart`, order undefined), the wsm hook reports in the background after a short delay (~1 s) — this ordering detail is not yet verified.
+
+**Codex:** no resume in the MVP. Findings: the session id exists only after the first turn; a `SessionStart` hook passed inline with `-c hooks…` did not fire; `codex resume --last` in the task directory started a fresh session; `codex agents` is interactive only. If herdr's Codex integration is installed, herdr resumes Codex by itself (whether `--add-dir` survives that is unknown). A closed Codex task reopens as a fresh agent.
+
+## Opening a workspace
+
+If the stored herdr `workspace_id` still exists, focus it. Otherwise `herdr workspace create --cwd <primary_repo> --label <name> --env K=V…`, rename its first tab to `home` (`herdr tab rename <tab_id> home`), store the id.
+
+## Finishing a task
+
+1. For each worktree (if isolated): report uncommitted changes (`git status --porcelain`) and commits not on the base or upstream (`git log <base>..HEAD`, plus `@{u}..HEAD` when an upstream exists). Show a summary and ask for confirmation; refuse without `--force` if anything is uncommitted.
+2. Close the tab if open (`herdr tab close`).
+3. Remove the worktrees (`git worktree remove`). Delete the branch only if it has no commits beyond the base; otherwise keep it and say so.
+4. Remove the task from state.
+
+## Reopening a task
+
+A task whose tab is gone shows as `closed`. A task whose tab exists but has no agent (the user quit it, or herdr restarted without a registered resume) shows as `stopped`. Reopen creates the tab if needed and runs the adapter's resume command if a session id is known (Claude: the last id the hook reported, stored in state), otherwise a fresh agent.
+
+## Reconciliation
+
+Whenever the UI opens and on every refresh: load `herdr workspace list`, `herdr tab list --workspace <id>` for wsm workspaces, and `herdr agent list`.
+
+- Stored workspace id missing → workspace is not open.
+- Stored tab id missing → task is `closed`.
+- Tab present, no agent in its pane → task is `stopped`.
+- Tab present with an agent → status = the tab's `agent_status`.
+- herdr workspaces or tabs not created by wsm are ignored.
+
+## Agent statuses
+
+wsm shows herdr's statuses as they are: `blocked` (needs input or approval), `working`, `done` (finished, not yet seen), `idle`, `unknown`, plus wsm's own `stopped` and `closed`. Sort order in the UI: `blocked`, `done`, `working`, `idle`, `unknown`, `stopped`, `closed`.
+
+herdr detects Claude Code and Codex from the screen without any integration installed (verified). herdr's optional integrations (`herdr integration install claude|codex`) make detection more reliable; wsm mentions them in the README but does not install them.
+
+## UI (popup pane)
+
+One screen with a tree, not separate screens:
+
+```
+shop  (2 repos)                    ● blocked
+  ├ fix-auth   claude  isolated    ● blocked
+  └ add-cache  codex               ○ idle
+infra (3 repos)                    · not open
+```
+
+Right side: details of the selected row — for a workspace, its repos with path existence, current branch and dirty flag; for a task, its dirs, branch, adapter, and the last ~20 lines of the agent pane (`herdr pane read <pane_id> --lines 20`), refreshed every 1–2 s for the selected task only.
+
+Keys:
+
+- `Enter` — workspace: open/focus it; task: focus its tab (reopen if closed). Closes the popup.
+- `s` — start a task in the selected workspace.
+- `n` — new workspace (form: name, repos with path completion, default agent, isolate default).
+- `i` — import from `.code-workspace`: parse `folders[].path` (resolve relative to the file) and `folders[].name`; preview; save.
+- `e` — edit workspace; `d` — delete workspace (confirm; refuse while it has tasks).
+- `F` — finish task (see "Finishing a task").
+- `/` — filter; `?` — help; `q`/`Esc` — close the popup (agents keep running).
+
+## herdr integration
+
+Plugin manifest (`herdr-plugin.toml`):
+
+```toml
+id = "wsm"
+name = "wsm"
+version = "0.1.0"
+min_herdr_version = "0.9.1"
+platforms = ["linux", "macos"]
+
+[[build]]
+command = ["sh", "scripts/build.sh"]
+
+[[actions]]
+id = "open"
+title = "wsm: workspaces"
+contexts = ["workspace"]
+command = ["bin/wsm", "plugin", "open-ui"]   # runs `$HERDR_BIN_PATH plugin pane open --plugin $HERDR_PLUGIN_ID --entrypoint ui`
+
+[[panes]]
+id = "ui"
+title = "wsm"
+placement = "popup"
+width = "90%"
+height = "90%"
+command = ["bin/wsm"]
+```
+
+Build: `[[build]]` takes `command` (argv) and optional `platforms`; it runs only on `herdr plugin install` from GitHub, never on `herdr plugin link`, and gets no herdr env. `scripts/build.sh` downloads the release binary for the current OS/arch matching the manifest `version` into `bin/wsm`, and falls back to `go build -o bin/wsm ./cmd/wsm` when Go is available. For local development (`plugin link`) the developer runs `make build`.
+
+Keybinding: plugins cannot declare keys (a `[[keys.command]]` in the manifest is ignored); the README tells the user to add to `~/.config/herdr/config.toml` (verified: key → action → popup opens):
+
+```toml
+[[keys.command]]
+key = "prefix+w"
+type = "plugin_action"
+command = "wsm.open"
+description = "wsm workspaces"
+```
+
+Facts the implementation relies on (verified on herdr 0.9.5):
+
+- Actions run without a TTY; all UI must run in a pane. Popup panes get a real TTY.
+- Plugin commands receive `HERDR_BIN_PATH`, `HERDR_SESSION`, `HERDR_SOCKET_PATH`, `HERDR_PLUGIN_CONTEXT_JSON` (workspace/tab/pane ids and cwd) and, for actions, `HERDR_WORKSPACE_ID` / `HERDR_TAB_ID` / `HERDR_PANE_ID`. Calls through `HERDR_BIN_PATH` reach the right session.
+- Only one popup can be open; opening another returns `ui_busy`.
+- `workspace create` / `tab create` accept `--cwd`, `--label`, `--env`, `--no-focus` and return the new ids as JSON.
+- Workspace status rolls up from its tabs (`blocked` wins over `idle`); every tab has its own `agent_status`.
+- After a herdr restart, workspaces, tabs, labels, ids and cwd are restored; processes are not; env vars are not; a pane with a registered resume command relaunches it.
+- Linked plugins are global to the user (all herdr sessions).
+- A newly started agent appears in `agent list` only after a moment; poll briefly instead of treating "no agent yet" as an error.
+- On herdr 0.9.1 all commands above work (`workspace`/`tab` create, rename, list, focus, close; `pane run`/`read`; `agent list`; plugin link, action invoke, popup pane open) except a resume argv in `report-agent-session`.
+- For isolated tests, run herdr with `XDG_CONFIG_HOME`/`XDG_STATE_HOME` pointing to a short temp dir: config, plugins, state and socket all move there.
+- herdr ≥ 0.9.5 has its own `herdr worktree create|open|list|remove`. It creates one herdr workspace per worktree of a single repo, which does not fit wsm's model (one workspace for a group of repos, one tab per task), so wsm keeps its own `git worktree` calls.
+
+## Agent adapters
+
+Everything agent-specific is behind an interface; the core knows nothing about particular agents.
+
+```go
+type Launch struct {
+    Argv []string
+    Env  []string
+}
+
+type Adapter interface {
+    Name() string
+    // Command to start a new agent session. Adapters that support resume
+    // include their session hook here (Claude: --settings with a SessionStart hook).
+    Start(t Task, ws Workspace) (Launch, error)
+    // Command that resumes a session; ok=false if unsupported.
+    Resume(sessionID string, t Task, ws Workspace) (argv []string, ok bool)
+}
+```
+
+| | Claude Code | Codex CLI |
+| --- | --- | --- |
+| Start | `claude --settings <hooks.json> [--append-system-prompt-file <notes>] --add-dir <dir>…` | `codex [-c developer_instructions=<notes as TOML string>] --add-dir <dir>…` |
+| Extra repos | `--add-dir` (verified) | `--add-dir` (verified, codex-cli 0.166) |
+| Workspace notes | `--append-system-prompt-file <notes>` | `-c developer_instructions="…"` (verified with `codex debug prompt-input`: a separate developer message; the global `AGENTS.md` still loads). It replaces a `developer_instructions` the user set in `~/.codex/config.toml`; if one is set, wsm prepends it to the notes |
+| Session id | from the `SessionStart` hook payload | not available (see "Resume") |
+| Resume | `claude --resume <id> --add-dir <dir>…` (verified after a herdr restart) | not in MVP |
+| Env | `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` so repo `CLAUDE.md` files of extra dirs load | — |
+
+Notes are passed at launch and never written into a repository.
+
+Custom adapters without code: `[[agents]]` in `config.toml` with `name`, `cmd` (argv), `add_dir_flag` (empty = only the primary dir is visible; wsm warns), `env`, optional `resume` (argv template with `{session_id}`). Status for a custom agent comes from herdr, so it is `unknown` unless herdr recognizes that agent.
+
+## CLI
+
+The same binary is the CLI. Outside herdr it uses `herdr` from `PATH` (default session).
+
+- `wsm` — the TUI (used by the popup pane).
+- `wsm ws list | add <name> <paths...> | import <file.code-workspace> [--name] | rm <name>`
+- `wsm open <workspace>`
+- `wsm start <workspace> <task> [--isolate|--no-isolate] [--agent <name>] [--base <ref>] [--no-focus]`
+- `wsm ls [--json]` — tasks with status.
+- `wsm finish <workspace> <task> [--force]`
+- `wsm plugin open-ui` — internal, used by the plugin action.
+- `wsm hook claude-session` — internal, Claude `SessionStart` hook: stores the session id and registers the resume command.
+
+## Project layout
+
+- `cmd/wsm/` — entry point (cobra or standard `flag`).
+- `internal/workspace/` — model, TOML load/save, `.code-workspace` import.
+- `internal/task/` — model, `state.json` store with locking, lifecycle (start, finish, reopen, reconcile).
+- `internal/adapter/` — interface, `claude`, `codex`, custom adapters from config.
+- `internal/herdr/` — typed wrapper over the herdr CLI (JSON in, structs out).
+- `internal/gitx/` — git CLI wrapper: worktree add/remove/list, status, ahead counts.
+- `internal/ui/` — Bubble Tea: tree, details, forms, styles.
+- `herdr-plugin.toml` — plugin manifest.
+
+## Quality requirements
+
+- The UI never blocks: all herdr and git calls run in `tea.Cmd` with timeouts.
+- Unit tests: `.code-workspace` parsing (comments, trailing commas, relative paths, `name`), slug and name validation, adapter command building (quoting, notes, env in resume argv), reconciliation against canned herdr JSON, worktree rollback logic with a fake git runner.
+- Integration tests behind a build tag: real git repos in a temp dir and a fully isolated herdr server (`XDG_CONFIG_HOME`/`XDG_STATE_HOME` set to a short temp dir, `herdr server` in the background), removed afterwards. Keep the socket path short — herdr fails if it exceeds `sun_path`. Pass `--env XDG_CONFIG_HOME=…` etc. to created workspaces so panes get the real values back.
+- Clean `golangci-lint`.
+- README: install (`herdr plugin install` / `link`), keybinding snippet, optional herdr integrations, example workspace.
+
+## Open items (verify during implementation)
+
+- [ ] Claude: ordering of wsm's `SessionStart` hook vs herdr's integration hook when both are installed (the delayed report is the planned mitigation).
+- [ ] Codex resume: needs a session id after the first turn. Candidates: Codex's own hooks (`features.hooks` + `hooks.json`, as herdr's integration uses — global config), or Codex's local session store.
+
+Resolved (2026-10-31): herdr 0.9.1 compatibility, the `plugin_action` key binding, Codex notes (`developer_instructions`), integration precedence, `[[build]]` fields — see the sections above.
+
+## Out of MVP scope
+
+- Pre-trusting worktree paths in Claude/Codex configs.
+- Installing herdr integrations from wsm.
+- Built-in adapters beyond Claude Code and Codex (custom adapters in config only).
+- Diff view, PR creation, Obsidian sync, Docker/Podman sandbox.
+- Remote machines (`herdr --machine`).
+
+## Appendix: standalone option (not chosen)
+
+The earlier alternative was a standalone TUI on top of tmux: own agents screen, `capture-pane` previews, status via agent hooks writing to a socket or state file, state recovery from `tmux list-sessions`. It was dropped because herdr already provides persistent sessions, status detection, rollups, switching and resume, which made up most of that work. The workspace model, multi-repo worktree logic and adapter launch commands above are independent of the host and would carry over.
