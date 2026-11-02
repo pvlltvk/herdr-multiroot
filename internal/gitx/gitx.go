@@ -2,12 +2,15 @@
 package gitx
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
 	"strings"
 )
 
@@ -41,4 +44,163 @@ func TopLevel(ctx context.Context, dir string) (string, error) {
 		return "", err
 	}
 	return strings.TrimSpace(string(out)), nil
+}
+
+// output runs git in dir and returns its stdout. A failure names the
+// command and carries git's stderr.
+func output(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	var stderr bytes.Buffer
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	if err != nil {
+		if msg := strings.TrimSpace(stderr.String()); msg != "" {
+			return nil, fmt.Errorf("git %s: %s", strings.Join(args, " "), msg)
+		}
+		return nil, fmt.Errorf("git %s: %w", strings.Join(args, " "), err)
+	}
+	return out, nil
+}
+
+func run(ctx context.Context, dir string, args ...string) (string, error) {
+	out, err := output(ctx, dir, args...)
+	return strings.TrimSpace(string(out)), err
+}
+
+// ResolveCommit returns the full hash of the commit ref names in dir.
+func ResolveCommit(ctx context.Context, dir, ref string) (string, error) {
+	sha, err := run(ctx, dir, "rev-parse", "--verify", "--quiet", "--end-of-options", ref+"^{commit}")
+	if err != nil || sha == "" {
+		return "", fmt.Errorf("%s does not name a commit in %s", ref, dir)
+	}
+	return sha, nil
+}
+
+// BranchExists reports whether the local branch exists in dir.
+func BranchExists(ctx context.Context, dir, branch string) (bool, error) {
+	err := exec.CommandContext(ctx, "git", "-C", dir, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run()
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("git show-ref refs/heads/%s in %s: %w", branch, dir, err)
+	}
+	return true, nil
+}
+
+// AddWorktree creates a worktree of repo at path on a new branch starting at
+// base.
+func AddWorktree(ctx context.Context, repo, path, branch, base string) error {
+	_, err := run(ctx, repo, "worktree", "add", "--quiet", "-b", branch, path, base)
+	return err
+}
+
+// WorktreeAt reports whether repo has a worktree registered at path, and its
+// branch. A registered worktree whose directory is gone still counts.
+func WorktreeAt(ctx context.Context, repo, path string) (branch string, ok bool, err error) {
+	out, err := output(ctx, repo, "worktree", "list", "--porcelain", "-z")
+	if err != nil {
+		return "", false, err
+	}
+	want := resolvePath(path)
+	found := false
+	for _, field := range strings.Split(string(out), "\x00") {
+		switch {
+		case strings.HasPrefix(field, "worktree "):
+			if found {
+				return branch, true, nil
+			}
+			found = resolvePath(strings.TrimPrefix(field, "worktree ")) == want
+		case found && strings.HasPrefix(field, "branch "):
+			branch = strings.TrimPrefix(field, "branch refs/heads/")
+		}
+	}
+	return branch, found, nil
+}
+
+// resolvePath resolves symlinks in the longest existing prefix of p, so a
+// path compares equal to git's real path even after its directory is gone.
+func resolvePath(p string) string {
+	p = filepath.Clean(p)
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	parent := filepath.Dir(p)
+	if parent == p {
+		return p
+	}
+	return filepath.Join(resolvePath(parent), filepath.Base(p))
+}
+
+// RemoveWorktree removes the worktree at path, discarding untracked and
+// modified files; callers check for changes first.
+func RemoveWorktree(ctx context.Context, repo, path string) error {
+	_, err := run(ctx, repo, "worktree", "remove", "--force", path)
+	return err
+}
+
+// PruneWorktrees forgets worktrees of repo whose directories are gone.
+func PruneWorktrees(ctx context.Context, repo string) error {
+	_, err := run(ctx, repo, "worktree", "prune")
+	return err
+}
+
+// DeleteBranch deletes the local branch whether or not it is merged.
+func DeleteBranch(ctx context.Context, repo, branch string) error {
+	_, err := run(ctx, repo, "branch", "-D", branch)
+	return err
+}
+
+// Changes are the uncommitted changes of a work tree, one path per file.
+type Changes struct {
+	Tracked   []string
+	Untracked []string
+}
+
+// StatusChanges lists the uncommitted changes in dir; ignored files are not
+// included.
+func StatusChanges(ctx context.Context, dir string) (Changes, error) {
+	out, err := output(ctx, dir, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+	if err != nil {
+		return Changes{}, err
+	}
+	var c Changes
+	fields := strings.Split(string(out), "\x00")
+	for i := 0; i < len(fields); i++ {
+		entry := fields[i]
+		if len(entry) < 4 {
+			continue
+		}
+		code, path := entry[:2], entry[3:]
+		if code == "??" {
+			c.Untracked = append(c.Untracked, path)
+			continue
+		}
+		c.Tracked = append(c.Tracked, path)
+		// A rename or copy is followed by its source path.
+		if strings.ContainsAny(code, "RC") {
+			i++
+		}
+	}
+	return c, nil
+}
+
+// CountCommits counts the commits on branch that are not reachable from base.
+func CountCommits(ctx context.Context, dir, base, branch string) (int, error) {
+	out, err := run(ctx, dir, "rev-list", "--count", base+".."+branch)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(out)
+}
+
+// MainRepo returns the main work tree of the repository that worktree
+// belongs to.
+func MainRepo(ctx context.Context, worktree string) (string, error) {
+	common, err := run(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(common), nil
 }

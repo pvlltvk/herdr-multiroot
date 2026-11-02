@@ -5,6 +5,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -70,4 +72,194 @@ func TestTopLevel(t *testing.T) {
 			t.Errorf("TopLevel(%s) = %q, want an error", dir, got)
 		}
 	}
+}
+
+// git runs a git command in dir with a fixed identity, failing the test on error.
+func git(t *testing.T, dir string, args ...string) string {
+	t.Helper()
+	cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("git %v: %v: %s", args, err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+func repoWithCommit(t *testing.T) string {
+	t.Helper()
+	repo := gitInit(t)
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "init")
+	return repo
+}
+
+func write(t *testing.T, path, content string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestResolveCommit(t *testing.T) {
+	ctx := context.Background()
+	repo := repoWithCommit(t)
+	head := git(t, repo, "rev-parse", "HEAD")
+	git(t, repo, "tag", "v1")
+
+	for _, ref := range []string{"HEAD", "v1"} {
+		got, err := ResolveCommit(ctx, repo, ref)
+		if err != nil || got != head {
+			t.Errorf("ResolveCommit(%s) = %q, %v; want %s", ref, got, err, head)
+		}
+	}
+	if _, err := ResolveCommit(ctx, repo, "nope"); err == nil || !strings.Contains(err.Error(), "nope") {
+		t.Errorf("unknown ref: err = %v, want an error naming it", err)
+	}
+	if _, err := ResolveCommit(ctx, gitInit(t), "HEAD"); err == nil {
+		t.Error("HEAD of a repo without commits resolved")
+	}
+}
+
+func TestWorktreeLifecycle(t *testing.T) {
+	ctx := context.Background()
+	repo := repoWithCommit(t)
+	base := git(t, repo, "rev-parse", "HEAD")
+	wt := filepath.Join(t.TempDir(), "wt", "api")
+
+	if ok, err := BranchExists(ctx, repo, "mr/t1"); err != nil || ok {
+		t.Fatalf("BranchExists before add = %v, %v", ok, err)
+	}
+	if err := AddWorktree(ctx, repo, wt, "mr/t1", base); err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, wt, "rev-parse", "HEAD"); got != base {
+		t.Errorf("worktree HEAD = %s, want %s", got, base)
+	}
+	if branch, ok, err := WorktreeAt(ctx, repo, wt); err != nil || !ok || branch != "mr/t1" {
+		t.Errorf("WorktreeAt = %q, %v, %v; want mr/t1, true", branch, ok, err)
+	}
+	if ok, err := BranchExists(ctx, repo, "mr/t1"); err != nil || !ok {
+		t.Errorf("BranchExists after add = %v, %v", ok, err)
+	}
+	if got, err := MainRepo(ctx, wt); err != nil || got != realPath(t, repo) {
+		t.Errorf("MainRepo = %q, %v; want %s", got, err, repo)
+	}
+
+	if n, err := CountCommits(ctx, repo, base, "mr/t1"); err != nil || n != 0 {
+		t.Errorf("CountCommits before commits = %d, %v", n, err)
+	}
+	git(t, wt, "commit", "-q", "--allow-empty", "-m", "one")
+	git(t, wt, "commit", "-q", "--allow-empty", "-m", "two")
+	if n, err := CountCommits(ctx, repo, base, "mr/t1"); err != nil || n != 2 {
+		t.Errorf("CountCommits after two commits = %d, %v", n, err)
+	}
+
+	err := AddWorktree(ctx, repo, filepath.Join(t.TempDir(), "other"), "mr/t1", base)
+	if err == nil || !strings.Contains(err.Error(), "already exists") {
+		t.Errorf("second add of the branch: err = %v, want git's 'already exists'", err)
+	}
+
+	// A plain `git worktree remove` refuses untracked files; RemoveWorktree must not.
+	write(t, filepath.Join(wt, "new.txt"), "x")
+	if err := RemoveWorktree(ctx, repo, wt); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(wt); !os.IsNotExist(err) {
+		t.Errorf("worktree dir still there: %v", err)
+	}
+	if _, ok, err := WorktreeAt(ctx, repo, wt); err != nil || ok {
+		t.Errorf("WorktreeAt after remove = %v, %v", ok, err)
+	}
+	if err := DeleteBranch(ctx, repo, "mr/t1"); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := BranchExists(ctx, repo, "mr/t1"); ok {
+		t.Error("branch still exists after DeleteBranch")
+	}
+}
+
+// git 2.56 runs post-checkout after creating the worktree and the branch, and
+// a failing hook fails the add but leaves both behind; rollback relies on
+// finding them.
+func TestAddWorktreeFailingHookLeavesWorktree(t *testing.T) {
+	ctx := context.Background()
+	repo := repoWithCommit(t)
+	write(t, filepath.Join(repo, ".git", "hooks", "post-checkout"), "#!/bin/sh\nexit 1\n")
+	if err := os.Chmod(filepath.Join(repo, ".git", "hooks", "post-checkout"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wt := filepath.Join(t.TempDir(), "api")
+
+	if err := AddWorktree(ctx, repo, wt, "mr/t1", "HEAD"); err == nil {
+		t.Fatal("add with a failing post-checkout hook succeeded")
+	}
+	if branch, ok, err := WorktreeAt(ctx, repo, wt); err != nil || !ok || branch != "mr/t1" {
+		t.Errorf("WorktreeAt after the failed add = %q, %v, %v; want mr/t1, true", branch, ok, err)
+	}
+	if ok, _ := BranchExists(ctx, repo, "mr/t1"); !ok {
+		t.Error("branch missing after the failed add")
+	}
+}
+
+func TestPruneWorktrees(t *testing.T) {
+	ctx := context.Background()
+	repo := repoWithCommit(t)
+	wt := filepath.Join(t.TempDir(), "api")
+	if err := AddWorktree(ctx, repo, wt, "mr/t1", "HEAD"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(wt); err != nil {
+		t.Fatal(err)
+	}
+	if err := PruneWorktrees(ctx, repo); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := WorktreeAt(ctx, repo, wt); err != nil || ok {
+		t.Errorf("WorktreeAt after prune = %v, %v; want not registered", ok, err)
+	}
+}
+
+func TestStatusChanges(t *testing.T) {
+	ctx := context.Background()
+	repo := gitInit(t)
+	write(t, filepath.Join(repo, "tracked.txt"), "a")
+	write(t, filepath.Join(repo, "old.txt"), "old")
+	write(t, filepath.Join(repo, ".gitignore"), ".env\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+
+	if got, err := StatusChanges(ctx, repo); err != nil || len(got.Tracked)+len(got.Untracked) != 0 {
+		t.Fatalf("clean repo: %+v, %v", got, err)
+	}
+
+	write(t, filepath.Join(repo, "tracked.txt"), "b")
+	git(t, repo, "mv", "old.txt", "new.txt")
+	write(t, filepath.Join(repo, ".env"), "secret")
+	write(t, filepath.Join(repo, "dir", "one.txt"), "1")
+	write(t, filepath.Join(repo, "dir", "two.txt"), "2")
+	odd := "a \"b\"\nc.txt"
+	write(t, filepath.Join(repo, odd), "odd")
+
+	got, err := StatusChanges(ctx, repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantTracked := []string{"new.txt", "tracked.txt"}
+	wantUntracked := []string{odd, "dir/one.txt", "dir/two.txt"}
+	slices.Sort(got.Tracked)
+	slices.Sort(got.Untracked)
+	if !slices.Equal(got.Tracked, wantTracked) || !slices.Equal(got.Untracked, wantUntracked) {
+		t.Errorf("StatusChanges = %+v, want tracked %q untracked %q", got, wantTracked, wantUntracked)
+	}
+}
+
+func realPath(t *testing.T, p string) string {
+	t.Helper()
+	r, err := filepath.EvalSymlinks(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
