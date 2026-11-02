@@ -5,8 +5,10 @@ package itest
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -33,15 +35,35 @@ func (e *env) linkPlugin() {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "bin", "multiroot"), bin, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "bin", "multiroot.real"), bin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	wrapper := "#!/bin/sh\necho \"args=$*\" >> '" + e.pluginLog() + "'\nexec \"$0.real\" \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "bin", "multiroot"), []byte(wrapper), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	e.herdrCmd("plugin", "link", dir)
 }
 
-// Popup panes are not listed by `pane list` or the session snapshot, and
-// herdr allows one popup at a time, so the popup is detected by herdr
-// refusing a second one with ui_busy.
+// pluginLog lists the arguments of every run of the linked plugin binary,
+// one "args=..." line per run.
+func (e *env) pluginLog() string {
+	return e.path("plugin-runs.log")
+}
+
+func (e *env) pluginRuns() []string {
+	b, err := os.ReadFile(e.pluginLog())
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		e.t.Fatal(err)
+	}
+	return strings.Split(strings.TrimSpace(string(b)), "\n")
+}
+
+// Popup panes are not listed by `pane list` or the session snapshot, so the
+// popup is detected by herdr running the ui pane command (the plugin binary
+// without arguments) and refusing a second popup with ui_busy. The action
+// runs asynchronously, so probing with a second open before the ui pane runs
+// could open the popup itself.
 func TestPlugin(t *testing.T) {
 	ctx := context.Background()
 	setup := func(t *testing.T) *env {
@@ -63,9 +85,15 @@ func TestPlugin(t *testing.T) {
 	t.Run("action opens the popup", func(t *testing.T) {
 		e := setup(t)
 		e.herdrCmd("plugin", "action", "invoke", "multiroot.open")
-		eventually(t, 5*time.Second, "popup to open", func() bool {
-			return errors.Is(e.herdr.OpenPluginPane(ctx, "multiroot", "ui"), herdr.ErrUIBusy)
+		eventually(t, 5*time.Second, "the action to run the ui pane", func() bool {
+			return slices.Contains(e.pluginRuns(), "args=")
 		})
+		if runs := e.pluginRuns(); !slices.Equal(runs, []string{"args=plugin open-ui", "args="}) {
+			t.Errorf("plugin runs = %q, want the action then the ui pane", runs)
+		}
+		if err := e.herdr.OpenPluginPane(ctx, "multiroot", "ui"); !errors.Is(err, herdr.ErrUIBusy) {
+			t.Fatalf("second popup: err = %v, want ui_busy", err)
+		}
 	})
 }
 
