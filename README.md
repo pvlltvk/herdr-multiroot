@@ -58,10 +58,12 @@ multiroot ws list
 ```
 
 Start tasks from herdr with `prefix+w` (pick a workspace, name the task, pick
-an agent), or from any shell:
+an agent, choose whether to isolate it), or from any shell:
 
 ```sh
 multiroot start shop fix-auth       # opens tab "fix-auth" in herdr workspace "shop"
+multiroot start shop fix-auth --isolate              # in its own worktrees
+multiroot start shop fix-auth --isolate --base main  # worktrees start from main, not HEAD
 multiroot ls                        # tasks with their live status
 multiroot finish shop fix-auth      # closes the tab; --force if the agent is busy
 ```
@@ -70,8 +72,18 @@ multiroot finish shop fix-auth      # closes the tab; --force if the agent is bu
 repo) without starting a task. Switch between agents with herdr's sidebar and
 agent list.
 
-Two tasks in one workspace edit the same checkouts; herdr-multiroot warns when that
-happens.
+By default a task works in the repos' own checkouts, so two tasks in one workspace
+edit the same files; herdr-multiroot warns when that happens. An isolated task
+gets a git worktree per repo instead, all on branch `multiroot/<workspace>/<task>`,
+under `$XDG_DATA_HOME/herdr/plugins/multiroot/worktrees/`. Each repo's `copy` files
+are copied in and its `setup` commands run in the task's tab before the agent
+starts; if setup fails, the agent does not start and the tab shows why. Claude
+asks once per new worktree whether to trust it.
+
+`multiroot finish` on an isolated task removes its worktrees. A branch with
+commits is kept (finish says so); a branch with nothing new is deleted. Finish
+refuses while a worktree has uncommitted changes; `--force` discards them, but
+never deletes a branch with commits.
 
 ### Workspace file
 
@@ -81,11 +93,14 @@ Workspaces live in `$XDG_CONFIG_HOME/herdr/plugins/config/multiroot/workspaces/<
 ```toml
 name = "shop"
 default_agent = "claude"
+isolate = false                 # default for new tasks: own worktrees or not
 notes = "~/notes/shop.md"       # passed to the agent as extra system prompt
 env = { FOO = "bar" }           # set in every task's tab
 
 [[repos]]
 path = "~/code/shop-api"
+copy = [".env"]                 # isolated tasks: files copied into the worktree
+setup = ["npm ci"]              # isolated tasks: run in the worktree with sh, before the agent
 
 [[repos]]
 path = "~/code/shop-web"

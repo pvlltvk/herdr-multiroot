@@ -93,13 +93,13 @@ Per workspace, state also holds the herdr `workspace_id` once the workspace has 
 
 ## Starting a task
 
-Form: task name (required, slug, unique within the workspace), adapter (default: the workspace's `default_agent`), "isolate in worktrees" (default: the workspace's `isolate`), base ref (default: current HEAD of each repo; only when isolated).
+Form: task name (required, slug, unique within the workspace), adapter (default: the workspace's `default_agent`), "isolate in worktrees" (default: the workspace's `isolate`, re-preset when the workspace selection changes). Base ref: CLI only (`--base <ref>`, one ref for every repo; default: each repo's HEAD; isolated tasks only).
 
-1. **Worktrees (if isolated).** For each repo: `git -C <repo> worktree add <wt_root>/<ws>/<task>/<repo-name> -b multiroot/<ws>/<task> <base>`, then copy the `copy` files that exist, then run `setup` commands in the worktree. If any step fails in any repo, remove the worktrees and branches already created in this attempt and show the error with the failing command's output.
-2. **Warn on shared checkouts.** If not isolated and another open task in the same workspace is also not isolated, warn that both agents will edit the same checkouts; allow continuing.
+1. **Worktrees (if isolated).** Preflight, before anything is created, for every repo: a git work tree with a commit to branch from, the base resolves, branch `multiroot/<ws>/<task>` does not exist, the worktree path `<wt_root>/<ws>/<task>/<repo-name>` does not exist. Then for each repo: `git -C <repo> worktree add -b multiroot/<ws>/<task> <path> <base sha>`, then copy the `copy` entries that exist (files, directories, symlinks and modes kept; tracked files overwritten). If any later step fails — another repo, a copy, the herdr workspace or tab, the pane command, saving state, or the deadline — remove what this attempt created and show the error with the failing command's output. A repo counts as created when a worktree is registered on the task branch at its path (git can fail in a hook after creating both); a branch without that worktree belongs to someone else and stays. `setup` does not run here (see Launch).
+2. **Warn on shared checkouts.** If not isolated and another task in the same workspace is also not isolated, warn that both agents will edit the same checkouts; allow continuing. An isolated start warns instead for each repo whose checkout has uncommitted changes outside its `copy` entries, since its worktree starts without them.
 3. **Open the workspace** if it isn't open (see below).
 4. **Create the tab:** `herdr tab create --workspace <ws_id> --cwd <primary_dir> --label <task> --env MULTIROOT_TASK_ID=<id> --env K=V… --no-focus`; read `tab.tab_id` and `root_pane.pane_id` from the JSON result.
-5. **Launch:** `herdr pane run <pane_id> "<command>"` with the command built by the adapter (shell-quoted). The pane is the user's shell, so the user is back at a prompt when the agent exits.
+5. **Launch:** `herdr pane run <pane_id> "<command>"` with the command built by the adapter (shell-quoted). The pane is the user's shell, so the user is back at a prompt when the agent exits. For an isolated task whose repos have `setup`, the command is `sh -c 'set -ex; cd <wt1>; <setup1…>; cd <wt2>; …' && <agent>`: setup runs visibly, in POSIX sh whatever the user's shell is (PATH and env are inherited; aliases are not), and a failing line stops it before the agent starts. The task and its worktrees stay; the user fixes it in the pane.
 6. Save the task, then focus the tab (`herdr tab focus`) unless started from the CLI with `--no-focus`.
 
 New worktree paths trigger the agent's folder-trust prompt (Claude and Codex). herdr shows it as `blocked`; the user accepts it once per task. herdr-multiroot does not pre-trust paths in the MVP (for Codex, `-c 'projects."<path>".trust_level="trusted"'` was tried and does not skip the prompt).
@@ -125,9 +125,11 @@ If the stored herdr `workspace_id` still exists with the workspace's name as its
 
 ## Finishing a task
 
-1. For each worktree (if isolated): report uncommitted changes (`git status --porcelain`) and commits not on the base or upstream (`git log <base>..HEAD`, plus `@{u}..HEAD` when an upstream exists). Show a summary and ask for confirmation; refuse without `--force` if anything is uncommitted.
+Finish works from the task's state (worktree paths, branch, bases), so a repo dropped from the workspace file does not block it.
+
+1. For each worktree (if isolated), before anything changes: uncommitted files from `git status --porcelain=v1 -z --untracked-files=all`, minus copied files that still equal the source checkout's. Any left → refuse without `--force`, listing up to 10 files per repo. No y/N prompt.
 2. Close the tab if open (`herdr tab close`).
-3. Remove the worktrees (`git worktree remove`). Delete the branch only if it has no commits beyond the base; otherwise keep it and say so.
+3. Remove the worktrees (`git worktree remove --force`, after the check above; a worktree whose directory is gone is pruned). Delete the branch only if it has no commits beyond the base (`git rev-list --count <base>..<branch>`); otherwise keep it and say `kept branch … in <repo> (N commits)`. `--force` discards uncommitted changes but never deletes a branch with commits. Every repo is tried; if one fails, the errors are reported and the task stays so finish can run again.
 4. Remove the task from state.
 
 ## Reopening a task
@@ -270,7 +272,7 @@ The same binary is the CLI. Outside herdr it uses `herdr` from `PATH` (default s
 - `multiroot ws list | add <name> <paths...> | import <file.code-workspace> [--name] | rm <name>`
 - `multiroot open <workspace>`
 - `multiroot start <workspace> <task> [--isolate|--no-isolate] [--agent <name>] [--base <ref>] [--no-focus]`
-- `multiroot ls [--json]` — tasks with status.
+- `multiroot ls [--json]` — tasks with status; the table has an `ISOLATED` column, the JSON `isolated` and `branch`.
 - `multiroot finish <workspace> <task> [--force]`
 - `multiroot plugin open-ui` — internal, used by the plugin action.
 - `multiroot hook claude-session` — internal, Claude `SessionStart` hook: stores the session id and registers the resume command.
