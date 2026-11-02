@@ -16,39 +16,66 @@ var (
 	ErrAgentBusy = errors.New("agent is busy; use --force to finish anyway")
 )
 
-// Finish closes the task's tab and removes the task from state. A working or
-// blocked agent is only finished with force.
-func (m *Manager) Finish(ctx context.Context, workspace, name string, force bool) error {
+// FinishResult is what the user should know after a finish.
+type FinishResult struct {
+	Notes []string
+}
+
+// Finish closes the task's tab, removes an isolated task's worktrees and its
+// branches that have nothing new, and removes the task from state. A working
+// or blocked agent, or uncommitted changes in a worktree, are only finished
+// with force; a branch with commits is always kept.
+func (m *Manager) Finish(ctx context.Context, workspace, name string, force bool) (FinishResult, error) {
 	unlock, err := m.Store.Lock()
 	if err != nil {
-		return err
+		return FinishResult{}, err
 	}
 	defer func() { _ = unlock() }()
 
 	st, err := m.Store.Load()
 	if err != nil {
-		return err
+		return FinishResult{}, err
 	}
 	t := st.Find(workspace, name)
 	if t == nil {
-		return fmt.Errorf("%w: %s/%s", ErrTaskNotFound, workspace, name)
+		return FinishResult{}, fmt.Errorf("%w: %s/%s", ErrTaskNotFound, workspace, name)
 	}
 
 	live, err := m.liveStatuses(ctx, []Task{*t})
 	if err != nil {
-		return err
+		return FinishResult{}, err
 	}
 	status := live[0].Status
 	if !force && slices.Contains([]string{"working", "blocked"}, status) {
-		return fmt.Errorf("task %s/%s is %s: %w", workspace, name, status, ErrAgentBusy)
+		return FinishResult{}, fmt.Errorf("task %s/%s is %s: %w", workspace, name, status, ErrAgentBusy)
+	}
+
+	var res FinishResult
+	var wts []taskWorktree
+	if t.Isolated {
+		if wts, res.Notes, err = m.inspectWorktrees(ctx, *t); err != nil {
+			return FinishResult{}, err
+		}
+		if !force {
+			if err := uncommittedError(wts); err != nil {
+				return FinishResult{}, err
+			}
+		}
 	}
 
 	if status != StatusClosed {
 		if err := m.Herdr.CloseTab(ctx, t.Herdr.TabID); err != nil && !errors.Is(err, herdr.ErrTabNotFound) {
-			return err
+			return FinishResult{}, err
 		}
 	}
-	return m.Store.Update(func(st *State) error {
+	if t.Isolated {
+		notes, err := m.removeWorktrees(ctx, *t, wts)
+		res.Notes = append(res.Notes, notes...)
+		if err != nil {
+			return res, fmt.Errorf("finish %s/%s: the task is kept so finish can run again: %w", workspace, name, err)
+		}
+	}
+	return res, m.Store.Update(func(st *State) error {
 		var kept []Task
 		for _, o := range st.Tasks {
 			if o.Workspace != workspace || o.Name != name {

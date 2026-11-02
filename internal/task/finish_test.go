@@ -32,6 +32,9 @@ func finishManager(t *testing.T, f *fakeHerdr, tasks ...Task) (*Manager, *Store)
 	if err != nil {
 		t.Fatal(err)
 	}
+	for i := range tasks {
+		tasks[i].Isolated, tasks[i].Branch, tasks[i].Base, tasks[i].Dirs = false, "", nil, nil
+	}
 	seedTasks(t, store, tasks...)
 	return m, store
 }
@@ -84,7 +87,7 @@ func TestFinish_ReturnsErrTaskNotFound_WhenTaskIsNotInState(t *testing.T) {
 	m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 	before := loadState(t, store)
 
-	err := m.Finish(context.Background(), "shop", "missing", false)
+	_, err := m.Finish(context.Background(), "shop", "missing", false)
 
 	if !errors.Is(err, ErrTaskNotFound) {
 		t.Fatalf("err = %v, want ErrTaskNotFound", err)
@@ -98,7 +101,7 @@ func TestFinish_ReturnsErrTaskNotFound_WhenTaskBelongsToAnotherWorkspace(t *test
 	m, store := finishManager(t, f, statusTask("blog", "fix-auth", "w1", "w1:t2", "w1:p2"))
 	before := loadState(t, store)
 
-	err := m.Finish(context.Background(), "shop", "fix-auth", false)
+	_, err := m.Finish(context.Background(), "shop", "fix-auth", false)
 
 	if !errors.Is(err, ErrTaskNotFound) {
 		t.Fatalf("err = %v, want ErrTaskNotFound", err)
@@ -114,7 +117,7 @@ func TestFinish_RefusesBusyAgent_WithoutForce(t *testing.T) {
 			m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 			before := loadState(t, store)
 
-			err := m.Finish(context.Background(), "shop", "fix-auth", false)
+			_, err := m.Finish(context.Background(), "shop", "fix-auth", false)
 
 			if !errors.Is(err, ErrAgentBusy) {
 				t.Fatalf("err = %v, want ErrAgentBusy", err)
@@ -135,7 +138,7 @@ func TestFinish_ClosesTabAndRemovesTask_WhenBusyAgentIsForced(t *testing.T) {
 			m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 			before := loadState(t, store)
 
-			if err := m.Finish(context.Background(), "shop", "fix-auth", true); err != nil {
+			if _, err := m.Finish(context.Background(), "shop", "fix-auth", true); err != nil {
 				t.Fatal(err)
 			}
 
@@ -162,7 +165,7 @@ func TestFinish_ClosesTabAndRemovesTask_WhenAgentIsNotBusy(t *testing.T) {
 			m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 			before := loadState(t, store)
 
-			if err := m.Finish(context.Background(), "shop", "fix-auth", false); err != nil {
+			if _, err := m.Finish(context.Background(), "shop", "fix-auth", false); err != nil {
 				t.Fatal(err)
 			}
 
@@ -178,7 +181,7 @@ func TestFinish_RefusesWithoutForce_WhenAnotherPaneInTheTabIsBusy(t *testing.T) 
 	m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 	before := loadState(t, store)
 
-	err := m.Finish(context.Background(), "shop", "fix-auth", false)
+	_, err := m.Finish(context.Background(), "shop", "fix-auth", false)
 
 	if !errors.Is(err, ErrAgentBusy) {
 		t.Fatalf("err = %v, want ErrAgentBusy", err)
@@ -204,7 +207,7 @@ func TestFinish_RemovesTaskWithoutClosingTab_WhenTaskIsClosed(t *testing.T) {
 			m, store := finishManager(t, f, tc.task)
 			before := loadState(t, store)
 
-			if err := m.Finish(context.Background(), "shop", "fix-auth", false); err != nil {
+			if _, err := m.Finish(context.Background(), "shop", "fix-auth", false); err != nil {
 				t.Fatal(err)
 			}
 
@@ -220,7 +223,7 @@ func TestFinish_RemovesTask_WhenTabVanishesBeforeClose(t *testing.T) {
 	m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 	before := loadState(t, store)
 
-	if err := m.Finish(context.Background(), "shop", "fix-auth", false); err != nil {
+	if _, err := m.Finish(context.Background(), "shop", "fix-auth", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -234,7 +237,7 @@ func TestFinish_KeepsTask_WhenTabCloseFailsOtherwise(t *testing.T) {
 	m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 	before := loadState(t, store)
 
-	err := m.Finish(context.Background(), "shop", "fix-auth", false)
+	_, err := m.Finish(context.Background(), "shop", "fix-auth", false)
 
 	if err == nil {
 		t.Fatal("err = nil, want the tab close failure")
@@ -248,7 +251,7 @@ func TestFinish_ReturnsErrServerUnreachable_WhenHerdrIsDown(t *testing.T) {
 	m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 	before := loadState(t, store)
 
-	err := m.Finish(context.Background(), "shop", "fix-auth", true)
+	_, err := m.Finish(context.Background(), "shop", "fix-auth", true)
 
 	if !errors.Is(err, herdr.ErrServerUnreachable) {
 		t.Fatalf("err = %v, want herdr.ErrServerUnreachable", err)
@@ -267,7 +270,7 @@ func TestFinish_LeavesOtherTasksAndWorkspacesUntouched(t *testing.T) {
 	)
 	before := loadState(t, store)
 
-	if err := m.Finish(context.Background(), "shop", "fix-auth", false); err != nil {
+	if _, err := m.Finish(context.Background(), "shop", "fix-auth", false); err != nil {
 		t.Fatal(err)
 	}
 

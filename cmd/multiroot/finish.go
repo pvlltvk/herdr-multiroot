@@ -21,13 +21,19 @@ func newFinishCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if err := m.Finish(cmd.Context(), args[0], args[1], force); err != nil {
+			res, err := m.Finish(cmd.Context(), args[0], args[1], force)
+			for _, n := range res.Notes {
+				if _, werr := fmt.Fprintln(cmd.OutOrStdout(), n); werr != nil {
+					return werr
+				}
+			}
+			if err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Finished task %s in workspace %s\n", args[1], args[0])
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "finish even if the agent is working or blocked")
+	cmd.Flags().BoolVar(&force, "force", false, "finish even if the agent is working or blocked, discarding uncommitted changes in its worktrees")
 	return cmd
 }
