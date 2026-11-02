@@ -167,7 +167,7 @@ Keys:
 
 - `Enter` — workspace: open/focus it; task: focus its tab (reopen if closed). Closes the popup.
 - `s` — start a task in the selected workspace.
-- `n` — new workspace (form: name, repos with path completion, default agent, isolate default).
+- `n` — new workspace (form: name, repos with path completion, default agent, isolate default). Until the tree view exists, the start form offers the same form as `+ New workspace…` / `+ Import .code-workspace…` entries in its workspace list (also when there are no workspaces); the first repo is pre-filled from the focused pane's git root.
 - `i` — import from `.code-workspace`: parse `folders[].path` (resolve relative to the file) and `folders[].name`; preview; save.
 - `e` — edit workspace; `d` — delete workspace (confirm; refuse while it has tasks).
 - `F` — finish task (see "Finishing a task").
@@ -217,6 +217,7 @@ description = "multiroot workspaces"
 Facts the implementation relies on (verified on herdr 0.9.5):
 
 - Actions run without a TTY; all UI must run in a pane. Popup panes get a real TTY.
+- Plugin processes (actions and popup panes) get `HERDR_PLUGIN_CONTEXT_JSON` with `workspace_id`, `tab_id`, `focused_pane_id` and `focused_pane_cwd` (the pane's exact directory); there is no `HERDR_ACTIVE_PANE_CWD`. A popup's own cwd is the plugin root (verified on 0.9.5).
 - Plugin commands receive `HERDR_BIN_PATH`, `HERDR_SESSION`, `HERDR_SOCKET_PATH`, `HERDR_PLUGIN_CONTEXT_JSON` (workspace/tab/pane ids and cwd) and, for actions, `HERDR_WORKSPACE_ID` / `HERDR_TAB_ID` / `HERDR_PANE_ID`. Calls through `HERDR_BIN_PATH` reach the right session.
 - Only one popup can be open; opening another returns `ui_busy`.
 - `workspace create` / `tab create` accept `--cwd`, `--label`, `--env`, `--no-focus` and return the new ids as JSON.

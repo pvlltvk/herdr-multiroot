@@ -45,7 +45,11 @@ description = "multiroot workspaces"
 
 ## Use
 
-Define a workspace (the first repo is primary: the agent starts there):
+Define a workspace (the first repo is primary: the agent starts there). In herdr,
+press `prefix+w` and pick `+ New workspace…`: the repo of the focused pane is
+filled in, Tab completes paths for more repos, ctrl+d removes one, Enter on an
+empty path (or ctrl+s) saves. `+ Import .code-workspace…` fills the same form from
+a VS Code workspace file. From a shell:
 
 ```sh
 multiroot ws add shop ~/code/shop-api ~/code/shop-web
