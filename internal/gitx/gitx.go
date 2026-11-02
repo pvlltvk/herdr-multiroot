@@ -4,6 +4,7 @@ package gitx
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -27,4 +28,17 @@ func IsWorkTree(ctx context.Context, dir string) (bool, error) {
 		return false, err
 	}
 	return strings.TrimSpace(string(out)) == "true", nil
+}
+
+// TopLevel returns the root of the git work tree that contains dir.
+func TopLevel(ctx context.Context, dir string) (string, error) {
+	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	if err != nil {
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) {
+			return "", fmt.Errorf("%s is not in a git repository", dir)
+		}
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }

@@ -5,13 +5,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 
 	"github.com/tailscale/hujson"
 )
-
-var nonSlug = regexp.MustCompile(`[^a-z0-9]+`)
 
 // Import reads the folders of a VS Code .code-workspace file. Relative paths
 // are resolved against the file's directory. An empty name is derived from
@@ -45,7 +42,7 @@ func Import(path, name string) (Workspace, error) {
 
 	if name == "" {
 		stem := strings.TrimSuffix(filepath.Base(abs), ".code-workspace")
-		name = strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(stem), "-"), "-")
+		name = Slug(stem)
 	}
 	w := Workspace{Name: name}
 	for i, f := range doc.Folders {

@@ -170,3 +170,58 @@ func TestWorkspace_Validate(t *testing.T) {
 		})
 	}
 }
+
+func TestSlug(t *testing.T) {
+	tests := map[string]string{
+		"shop":        "shop",
+		"My Shop_API": "my-shop-api",
+		"--a..b--":    "a-b",
+		"Ünïcode":     "n-code",
+		"":            "",
+	}
+	for in, want := range tests {
+		if got := Slug(in); got != want {
+			t.Errorf("Slug(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestCheckRepo(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	api := gitRepo(t, filepath.Join(home, "code", "api"))
+	sub := filepath.Join(api, "pkg")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	plain := t.TempDir()
+	missing := filepath.Join(t.TempDir(), "gone")
+
+	tests := []struct {
+		name    string
+		r       Repo
+		wantErr string
+	}{
+		{"absolute repo", Repo{Path: api}, ""},
+		{"tilde repo", Repo{Path: "~/code/api"}, ""},
+		{"subdirectory of a repo", Repo{Path: sub}, ""},
+		{"missing path", Repo{Path: missing}, "does not exist"},
+		{"non-git path", Repo{Path: plain}, "not a git repository"},
+		{"relative path", Repo{Path: "code/api"}, "absolute"},
+		{"bad repo name", Repo{Path: api, Name: "a/b"}, "a/b"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckRepo(context.Background(), tt.r)
+			if tt.wantErr == "" {
+				if err != nil {
+					t.Fatalf("CheckRepo() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
+				t.Fatalf("CheckRepo() = %v, want an error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}

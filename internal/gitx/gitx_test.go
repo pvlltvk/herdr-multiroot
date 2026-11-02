@@ -45,3 +45,29 @@ func TestIsWorkTree(t *testing.T) {
 		})
 	}
 }
+
+func TestTopLevel(t *testing.T) {
+	repo := gitInit(t)
+	sub := filepath.Join(repo, "a", "b")
+	if err := os.MkdirAll(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	want, err := filepath.EvalSymlinks(repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, dir := range []string{repo, sub} {
+		got, err := TopLevel(context.Background(), dir)
+		if err != nil {
+			t.Fatalf("TopLevel(%s): %v", dir, err)
+		}
+		if got != want {
+			t.Errorf("TopLevel(%s) = %q, want %q", dir, got, want)
+		}
+	}
+	for _, dir := range []string{t.TempDir(), filepath.Join(t.TempDir(), "nope")} {
+		if got, err := TopLevel(context.Background(), dir); err == nil {
+			t.Errorf("TopLevel(%s) = %q, want an error", dir, got)
+		}
+	}
+}

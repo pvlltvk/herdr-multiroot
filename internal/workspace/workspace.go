@@ -32,7 +32,10 @@ type Workspace struct {
 	Repos        []Repo            `toml:"repos"`
 }
 
-var namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+var (
+	namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	nonSlug     = regexp.MustCompile(`[^a-z0-9]+`)
+)
 
 // ValidName checks a workspace or task name.
 func ValidName(name string) error {
@@ -87,35 +90,67 @@ func (w Workspace) Validate(ctx context.Context) error {
 	}
 	seen := map[string]string{}
 	for _, r := range w.Repos {
-		if !filepath.IsAbs(r.Path) && r.Path != "~" && !strings.HasPrefix(r.Path, "~/") {
-			return fmt.Errorf("repo path %q must be absolute or start with ~/", r.Path)
+		if err := checkRepoSyntax(r); err != nil {
+			return err
 		}
 		name := r.DirName()
-		if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
-			return fmt.Errorf("invalid repo name %q for %s", name, r.Path)
-		}
 		if prev, ok := seen[name]; ok {
 			return fmt.Errorf("repo name %q is used by both %s and %s; set a different name for one of them", name, prev, r.Path)
 		}
 		seen[name] = r.Path
-
-		dir, err := r.Dir()
-		if err != nil {
+	}
+	for _, r := range w.Repos {
+		if err := checkRepoDir(ctx, r); err != nil {
 			return err
-		}
-		if _, err := os.Stat(dir); err != nil {
-			if errors.Is(err, fs.ErrNotExist) {
-				return fmt.Errorf("repo path %s does not exist", dir)
-			}
-			return err
-		}
-		ok, err := gitx.IsWorkTree(ctx, dir)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			return fmt.Errorf("repo path %s is not a git repository", dir)
 		}
 	}
 	return nil
+}
+
+// CheckRepo checks one repo on its own: an absolute or ~ path, a usable repo
+// name, and an existing git work tree. Name clashes with other repos are
+// checked by Validate.
+func CheckRepo(ctx context.Context, r Repo) error {
+	if err := checkRepoSyntax(r); err != nil {
+		return err
+	}
+	return checkRepoDir(ctx, r)
+}
+
+func checkRepoSyntax(r Repo) error {
+	if !filepath.IsAbs(r.Path) && r.Path != "~" && !strings.HasPrefix(r.Path, "~/") {
+		return fmt.Errorf("repo path %q must be absolute or start with ~/", r.Path)
+	}
+	name := r.DirName()
+	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
+		return fmt.Errorf("invalid repo name %q for %s", name, r.Path)
+	}
+	return nil
+}
+
+func checkRepoDir(ctx context.Context, r Repo) error {
+	dir, err := r.Dir()
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(dir); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("repo path %s does not exist", dir)
+		}
+		return err
+	}
+	ok, err := gitx.IsWorkTree(ctx, dir)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return fmt.Errorf("repo path %s is not a git repository", dir)
+	}
+	return nil
+}
+
+// Slug turns s into a workspace name: lower case, runs of other characters
+// replaced by "-", no leading or trailing "-".
+func Slug(s string) string {
+	return strings.Trim(nonSlug.ReplaceAllString(strings.ToLower(s), "-"), "-")
 }
