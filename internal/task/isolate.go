@@ -9,7 +9,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 
+	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
 	"github.com/pvlltvk/herdr-multiroot/internal/gitx"
 	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
@@ -21,11 +23,12 @@ func taskBranch(ws, task string) string {
 
 // worktree is one repo's checkout for an isolated task.
 type worktree struct {
-	name string // the repo's DirName
-	repo string // the source checkout
-	path string
-	base string // commit the branch starts at
-	copy []string
+	name  string // the repo's DirName
+	repo  string // the source checkout
+	path  string
+	base  string // commit the branch starts at
+	copy  []string
+	setup []string
 }
 
 func (m *Manager) taskDir(ws, task string) string {
@@ -74,7 +77,7 @@ func (m *Manager) planWorktrees(ctx context.Context, w workspace.Workspace, task
 		} else if !errors.Is(err, fs.ErrNotExist) {
 			return nil, fmt.Errorf("%s: %w", name, err)
 		}
-		wts = append(wts, worktree{name: name, repo: dir, path: path, base: sha, copy: r.Copy})
+		wts = append(wts, worktree{name: name, repo: dir, path: path, base: sha, copy: r.Copy, setup: r.Setup})
 	}
 	return wts, nil
 }
@@ -212,4 +215,55 @@ func copyFile(src, dst string, perm fs.FileMode) (err error) {
 	}
 	// OpenFile applies the umask and keeps an existing file's mode.
 	return out.Chmod(perm)
+}
+
+// launchCommand is what the task's pane runs: the repos' setup commands, each
+// in its worktree, then the agent if they all succeed. Setup runs in sh so
+// it behaves the same whatever the user's shell is.
+func launchCommand(wts []worktree, agent []string) string {
+	var script []string
+	for _, wt := range wts {
+		if len(wt.setup) == 0 {
+			continue
+		}
+		script = append(script, adapter.ShellJoin([]string{"cd", wt.path}))
+		script = append(script, wt.setup...)
+	}
+	if len(script) == 0 {
+		return adapter.ShellJoin(agent)
+	}
+	setup := "set -ex; " + strings.Join(script, "; ")
+	return adapter.ShellJoin([]string{"sh", "-c", setup}) + " && " + adapter.ShellJoin(agent)
+}
+
+// uncommittedWarnings names the repos whose source checkouts have changes
+// their new worktrees do not get. Files the repo copies into the worktree
+// do not count.
+func uncommittedWarnings(ctx context.Context, wts []worktree) []string {
+	var warnings []string
+	for _, wt := range wts {
+		changes, err := gitx.StatusChanges(ctx, wt.repo)
+		if err != nil {
+			warnings = append(warnings, fmt.Sprintf("could not check %s for uncommitted changes: %v", wt.name, err))
+			continue
+		}
+		dirty := len(changes.Tracked) > 0
+		for _, p := range changes.Untracked {
+			dirty = dirty || !underCopyEntry(p, wt.copy)
+		}
+		if dirty {
+			warnings = append(warnings, fmt.Sprintf("%s has uncommitted changes; its worktree starts from %s without them", wt.name, wt.base[:7]))
+		}
+	}
+	return warnings
+}
+
+func underCopyEntry(path string, entries []string) bool {
+	for _, c := range entries {
+		c = filepath.Clean(c)
+		if path == c || strings.HasPrefix(path, c+"/") {
+			return true
+		}
+	}
+	return false
 }

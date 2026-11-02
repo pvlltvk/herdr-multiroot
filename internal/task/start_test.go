@@ -385,6 +385,7 @@ func TestStart_WarnsAboutSharedCheckouts_WhenWorkspaceHasOtherTask(t *testing.T)
 	m, store := newStartManager(t, f, startWorkspace(), newFakeAdapter("claude"))
 	running := sampleTask("aaaa1111")
 	running.Name = "billing"
+	running.Isolated = false
 	seedTasks(t, store, running)
 
 	res, err := m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1"})

@@ -1,0 +1,151 @@
+package task
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
+)
+
+// paneCommand returns the command the start typed into the task's pane.
+func paneCommand(t *testing.T, f *fakeHerdr) string {
+	t.Helper()
+	for _, c := range f.calls {
+		if len(c) >= 4 && c[0] == "pane" && c[1] == "run" {
+			return c[3]
+		}
+	}
+	t.Fatalf("no pane run call in %q", f.calls)
+	return ""
+}
+
+func TestStartIsolated_SetupRunsInPaneBeforeAgent(t *testing.T) {
+	api, web, infra := initRepo(t, "api"), initRepo(t, "web"), initRepo(t, "infra")
+	ws := isolateWorkspace(false, api, web, infra)
+	ws.Repos[0].Setup = []string{"echo a >> ../order", "false || echo a2 >> ../order"}
+	ws.Repos[2].Setup = []string{"test -f ../web/.git && echo c >> ../order"}
+	e := newIsolateEnv(t, ws)
+	e.ad.launch = adapter.Launch{Argv: []string{"cat", "../order"}}
+
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := paneCommand(t, e.herdr)
+	if !strings.HasPrefix(cmd, "sh -c ") || !strings.HasSuffix(cmd, " && cat ../order") {
+		t.Fatalf("pane command = %q, want sh -c '<setup>' && <agent>", cmd)
+	}
+
+	// Run it as the pane would: from the primary worktree.
+	run := exec.Command("sh", "-c", cmd)
+	run.Dir = e.worktree("t1", ws.Repos[0])
+	out, err := run.Output()
+	if err != nil {
+		t.Fatalf("running the pane command: %v", err)
+	}
+	if got := string(out); got != "a\na2\nc\n" {
+		t.Errorf("agent saw %q, want setup output a, a2, c in repo order before it ran", got)
+	}
+}
+
+func TestStartIsolated_SetupFailureStopsAgent(t *testing.T) {
+	api := initRepo(t, "api")
+	ws := isolateWorkspace(false, api)
+	ws.Repos[0].Setup = []string{"false", "touch ran-after-failure"}
+	e := newIsolateEnv(t, ws)
+	marker := filepath.Join(t.TempDir(), "agent-ran")
+	e.ad.launch = adapter.Launch{Argv: []string{"touch", marker}}
+
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	run := exec.Command("sh", "-c", paneCommand(t, e.herdr))
+	run.Dir = e.worktree("t1", ws.Repos[0])
+	if err := run.Run(); err == nil {
+		t.Error("pane command succeeded despite a failing setup")
+	}
+	for _, p := range []string{marker, filepath.Join(e.worktree("t1", ws.Repos[0]), "ran-after-failure")} {
+		if _, err := os.Stat(p); !os.IsNotExist(err) {
+			t.Errorf("%s exists after a failing setup", p)
+		}
+	}
+	if loadState(t, e.store).Find("shop", "t1") == nil {
+		t.Error("the task was not saved; a failing setup must leave it for the user to fix")
+	}
+}
+
+func TestStartIsolated_SetupNoneRunsAgentOnly(t *testing.T) {
+	e := newIsolateEnv(t, isolateWorkspace(false, initRepo(t, "api")))
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := paneCommand(t, e.herdr), adapter.ShellJoin(e.ad.launch.Argv); got != want {
+		t.Errorf("pane command = %q, want just the agent %q", got, want)
+	}
+}
+
+func TestStart_SharedSetupIsNotRun(t *testing.T) {
+	ws := isolateWorkspace(false, initRepo(t, "api"))
+	ws.Repos[0].Setup = []string{"npm ci"}
+	e := newIsolateEnv(t, ws)
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1"}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := paneCommand(t, e.herdr), adapter.ShellJoin(e.ad.launch.Argv); got != want {
+		t.Errorf("shared task pane command = %q, want just the agent %q", got, want)
+	}
+}
+
+func TestStart_NoSharedWarn_WhenOtherTaskIsIsolated(t *testing.T) {
+	e := newIsolateEnv(t, isolateWorkspace(false, initRepo(t, "api")))
+	other := sampleTask("aaaa1111")
+	other.Name = "billing"
+	seedTasks(t, e.store, other)
+
+	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none: the other task has its own worktrees", res.Warnings)
+	}
+}
+
+func TestStartIsolated_NoSharedWarn_WhenOtherTaskIsShared(t *testing.T) {
+	e := newIsolateEnv(t, isolateWorkspace(false, initRepo(t, "api")))
+	other := sampleTask("aaaa1111")
+	other.Name, other.Isolated = "billing", false
+	seedTasks(t, e.store, other)
+
+	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none for an isolated start", res.Warnings)
+	}
+}
+
+func TestStartIsolated_WarnsAboutUncommittedSourceChanges(t *testing.T) {
+	api, web := initRepo(t, "api"), initRepo(t, "web")
+	commitFile(t, api, "main.go", "package main\n")
+	writeFile(t, filepath.Join(api, "main.go"), "package main // edited\n")
+	writeFile(t, filepath.Join(api, ".env"), "SECRET=1\n")
+	writeFile(t, filepath.Join(web, ".env"), "SECRET=1\n")
+	ws := isolateWorkspace(false, api, web)
+	ws.Repos[0].Copy = []string{".env"}
+	ws.Repos[1].Copy = []string{".env"}
+	e := newIsolateEnv(t, ws)
+
+	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "api has uncommitted changes; its worktree starts from " + headSHA(t, api)[:7] + " without them"
+	if len(res.Warnings) != 1 || res.Warnings[0] != want {
+		t.Errorf("warnings = %q, want only %q (web's only change is a copied file)", res.Warnings, want)
+	}
+}

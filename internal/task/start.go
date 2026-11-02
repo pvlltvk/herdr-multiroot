@@ -155,7 +155,7 @@ func (m *Manager) Start(ctx context.Context, o StartOpts) (StartResult, error) {
 			t.Base[wt.name] = wt.base
 		}
 	}
-	if err := m.Herdr.RunInPane(ctx, t.Herdr.PaneID, adapter.ShellJoin(launch.Argv)); err != nil {
+	if err := m.Herdr.RunInPane(ctx, t.Herdr.PaneID, launchCommand(wts, launch.Argv)); err != nil {
 		return StartResult{}, fail(m.closeAfter(ctx, t.Herdr.TabID, err))
 	}
 	err = m.Store.Update(func(st *State) error {
@@ -172,13 +172,19 @@ func (m *Manager) Start(ctx context.Context, o StartOpts) (StartResult, error) {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("task started, but its tab could not be focused: %v", err))
 		}
 	}
-	if others := st.TasksIn(w.Name); len(others) > 0 {
-		names := make([]string, len(others))
-		for i, other := range others {
-			names[i] = other.Name
+	if isolate {
+		res.Warnings = append(res.Warnings, uncommittedWarnings(ctx, wts)...)
+		return res, nil
+	}
+	var shared []string
+	for _, other := range st.TasksIn(w.Name) {
+		if !other.Isolated {
+			shared = append(shared, other.Name)
 		}
+	}
+	if len(shared) > 0 {
 		res.Warnings = append(res.Warnings, fmt.Sprintf(
-			"checkouts are shared with other task(s) %s; agents edit the same files", strings.Join(names, ", ")))
+			"checkouts are shared with other task(s) %s; agents edit the same files", strings.Join(shared, ", ")))
 	}
 	return res, nil
 }
