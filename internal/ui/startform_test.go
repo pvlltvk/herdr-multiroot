@@ -296,6 +296,72 @@ func TestStartFormStalledStartTimesOut(t *testing.T) {
 	}
 }
 
+func TestStartFormTaskNameErrors(t *testing.T) {
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: (&startRecorder{}).start})
+	pump(m, m.Init())
+	focused := func() string { return m.form.GetFocusedField().GetKey() }
+
+	pump(m, cmdOf(key("enter")))
+	pump(m, cmdOf(key("shift+tab")))
+	if v := view(m); focused() != "workspace" || strings.Contains(v, "invalid name") || strings.Contains(v, "enter a task name") {
+		t.Fatalf("moving back past an empty task name: focus %q, view:\n%s", focused(), v)
+	}
+
+	pump(m, cmdOf(key("enter")))
+	pump(m, cmdOf(key("enter")))
+	if v := view(m); focused() != "task" || !strings.Contains(v, "enter a task name") || strings.Contains(v, `invalid name ""`) {
+		t.Fatalf("moving on without a task name: focus %q, view:\n%s", focused(), v)
+	}
+
+	for _, r := range "Bad" {
+		pump(m, cmdOf(key(string(r))))
+	}
+	pump(m, cmdOf(key("shift+tab")))
+	if v := view(m); !strings.Contains(v, `invalid name "Bad"`) {
+		t.Errorf("moving back past an invalid task name hides its error:\n%s", v)
+	}
+}
+
+func cmdOf(msg tea.Msg) tea.Cmd { return func() tea.Msg { return msg } }
+
+// pump runs cmd and sends the start form every message that results, the
+// way the Bubble Tea runtime would, so huh's focus changes take effect.
+// Timer commands (cursor blink) do not return at once and are dropped.
+func pump(m *startForm, cmd tea.Cmd) {
+	queue := quickMsgs(cmd)
+	for i := 0; len(queue) > 0; i++ {
+		if i == 100 {
+			panic("pump: the form keeps producing messages")
+		}
+		_, next := m.Update(queue[0])
+		queue = append(queue[1:], quickMsgs(next)...)
+	}
+}
+
+func quickMsgs(cmd tea.Cmd) []tea.Msg {
+	if cmd == nil {
+		return nil
+	}
+	done := make(chan tea.Msg, 1)
+	go func() { done <- cmd() }()
+	select {
+	case msg := <-done:
+		switch msg := msg.(type) {
+		case nil:
+			return nil
+		case tea.BatchMsg:
+			var out []tea.Msg
+			for _, c := range msg {
+				out = append(out, quickMsgs(c)...)
+			}
+			return out
+		}
+		return []tea.Msg{msg}
+	case <-time.After(20 * time.Millisecond):
+		return nil
+	}
+}
+
 // runStart runs the start command and returns its result message, failing if
 // it does not return promptly.
 func runStart(t *testing.T, cmd tea.Cmd) tea.Msg {

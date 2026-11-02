@@ -3,6 +3,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -76,6 +77,10 @@ type startForm struct {
 	spinner spinner.Model
 
 	ws, name, agent string
+	// movingBack is set by a shift+tab until the next key: huh validates a
+	// field whenever it loses focus, and an empty task name is only an error
+	// when the user moves on.
+	movingBack bool
 
 	message string
 }
@@ -105,9 +110,19 @@ func (m *startForm) buildForm() {
 	}
 	m.form = huh.NewForm(huh.NewGroup(
 		huh.NewSelect[string]().Key("workspace").Title("Workspace").Options(wsOptions...).Value(&m.ws),
-		huh.NewInput().Key("task").Title("Task name").Placeholder("fix-auth").Validate(workspace.ValidName).Value(&m.name),
+		huh.NewInput().Key("task").Title("Task name").Placeholder("fix-auth").Validate(m.checkTaskName).Value(&m.name),
 		huh.NewSelect[string]().Key("agent").Title("Agent").Options(agentOptions...).Value(&m.agent),
 	)).WithShowHelp(true)
+}
+
+func (m *startForm) checkTaskName(name string) error {
+	if name == "" {
+		if m.movingBack {
+			return nil
+		}
+		return errors.New("enter a task name")
+	}
+	return workspace.ValidName(name)
 }
 
 func (m *startForm) Init() tea.Cmd {
@@ -171,6 +186,9 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		k, isKey := msg.(tea.KeyPressMsg)
 		if isKey && (k.Code == tea.KeyEscape || k.String() == "ctrl+c") {
 			return m, tea.Quit
+		}
+		if isKey {
+			m.movingBack = k.String() == "shift+tab"
 		}
 		onWorkspace := m.form.GetFocusedField().GetKey() == "workspace"
 		form, cmd := m.form.Update(msg)
