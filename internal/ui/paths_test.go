@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
-	"strings"
 	"testing"
 )
 
@@ -91,8 +90,6 @@ func completeTree(t *testing.T) (home string) {
 	return home
 }
 
-func isCodeWorkspace(name string) bool { return strings.HasSuffix(name, ".code-workspace") }
-
 func TestCompletePath(t *testing.T) {
 	home := completeTree(t)
 	src := filepath.Join(home, "src")
@@ -108,7 +105,7 @@ func TestCompletePath(t *testing.T) {
 		{"relative to base", "shop-a", src, nil, []string{"shop-api/"}},
 		{"whole dir", "~/src/", home, nil, []string{"~/src/infra/", "~/src/shop-api/", "~/src/shop-link/", "~/src/shop-web/"}},
 		{"dot entries when typed", "~/src/.", home, nil, []string{"~/src/.hidden/"}},
-		{"code-workspace files", "~/src/shop", home, isCodeWorkspace, []string{"~/src/shop-api/", "~/src/shop-link/", "~/src/shop-web/", "~/src/shop.code-workspace"}},
+		{"code-workspace files", "~/src/shop", home, isCodeWorkspaceFile, []string{"~/src/shop-api/", "~/src/shop-link/", "~/src/shop-web/", "~/src/shop.code-workspace"}},
 		{"bare tilde", "~", home, nil, []string{"~/"}},
 		{"missing dir", "~/nope/x", home, nil, nil},
 	}
