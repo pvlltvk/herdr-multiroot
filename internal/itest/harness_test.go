@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -78,6 +79,7 @@ type env struct {
 	fakeBin string
 	vars    []string
 	herdr   *herdr.Client
+	stop    func()
 }
 
 func newEnv(t *testing.T) *env {
@@ -144,7 +146,7 @@ func (e *env) startServer() {
 	server.Env = e.vars
 	server.Dir = e.dir
 	server.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	logf, err := os.Create(e.path("server.log"))
+	logf, err := os.OpenFile(e.path("server.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o644)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,22 +154,26 @@ func (e *env) startServer() {
 	if err := server.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		stop := exec.CommandContext(ctx, herdrBin, "server", "stop")
-		stop.Env = e.vars
-		_ = stop.Run()
-		done := make(chan struct{})
-		go func() { _ = server.Wait(); close(done) }()
-		select {
-		case <-done:
-		case <-time.After(3 * time.Second):
-			_ = syscall.Kill(-server.Process.Pid, syscall.SIGKILL)
-			<-done
-		}
-		_ = logf.Close()
-	})
+	var once sync.Once
+	e.stop = func() {
+		once.Do(func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			stop := exec.CommandContext(ctx, herdrBin, "server", "stop")
+			stop.Env = e.vars
+			_ = stop.Run()
+			done := make(chan struct{})
+			go func() { _ = server.Wait(); close(done) }()
+			select {
+			case <-done:
+			case <-time.After(3 * time.Second):
+				_ = syscall.Kill(-server.Process.Pid, syscall.SIGKILL)
+				<-done
+			}
+			_ = logf.Close()
+		})
+	}
+	t.Cleanup(e.stop)
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		_, err := e.herdr.ListWorkspaces(context.Background())
@@ -180,6 +186,13 @@ func (e *env) startServer() {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// restartServer stops the herdr server and starts it again on the same
+// session, as after a reboot.
+func (e *env) restartServer() {
+	e.stop()
+	e.startServer()
 }
 
 // multiroot runs the built multiroot binary in the isolated environment.

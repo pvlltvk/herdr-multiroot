@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -173,6 +174,55 @@ func TestOpen_RecreatesWorkspace_WhenStoredIDNotListed(t *testing.T) {
 	}
 	if len(st.Tasks) != 1 {
 		t.Fatalf("tasks = %d, want the seeded task kept", len(st.Tasks))
+	}
+}
+
+func TestOpen_RecreatesWorkspace_WhenStoredIDHasAnotherLabel(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	f.handlers["workspace list"] = replyWith(workspaceListJSON(t, "w1=blog"))
+	f.handlers["workspace create"] = replyWith(bytes.ReplaceAll(herdrFixture(t, "workspace-create.json"), []byte("w1"), []byte("w2")))
+	m, store := newOpenManager(t, f, shopWorkspace())
+	seedHerdrID(t, store, "shop", "w1")
+
+	id, err := m.Open(context.Background(), "shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id != "w2" {
+		t.Fatalf("id = %q, want w2", id)
+	}
+	f.assertCalls(t,
+		[]string{"workspace", "list"},
+		[]string{"workspace", "create", "--cwd", "/src/shop", "--label", "shop"},
+		[]string{"tab", "rename", "w2:t1", "home"},
+	)
+	if got := loadState(t, store).Workspaces["shop"].HerdrWorkspaceID; got != "w2" {
+		t.Fatalf("stored id = %q, want w2", got)
+	}
+}
+
+func TestOpen_ForgetsTaskTabs_WhenWorkspaceIsRecreated(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	m, store := newOpenManager(t, f, shopWorkspace())
+	other := statusTask("blog", "b", "w2", "w2:t2", "w2:p2")
+	err := store.Update(func(st *State) error {
+		st.Workspaces["shop"] = WorkspaceState{HerdrWorkspaceID: "w9"}
+		st.Tasks = append(st.Tasks, statusTask("shop", "a", "w9", "w9:t2", "w9:p2"), other)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := m.Open(context.Background(), "shop"); err != nil {
+		t.Fatal(err)
+	}
+	st := loadState(t, store)
+	if got := st.Find("shop", "a"); got == nil || got.Herdr != (HerdrRef{}) {
+		t.Fatalf("shop/a = %+v, want kept with herdr ids cleared", got)
+	}
+	if got := st.Find("blog", "b"); got == nil || got.Herdr != other.Herdr {
+		t.Fatalf("blog/b = %+v, want herdr ids kept", got)
 	}
 }
 

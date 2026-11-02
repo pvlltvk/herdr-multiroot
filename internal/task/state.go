@@ -49,7 +49,7 @@ type State struct {
 }
 
 func newState() *State {
-	return &State{Version: StateVersion, Workspaces: map[string]WorkspaceState{}}
+	return &State{Version: StateVersion, Workspaces: map[string]WorkspaceState{}, Tasks: []Task{}}
 }
 
 // Find returns the task with the given name in a workspace, or nil.

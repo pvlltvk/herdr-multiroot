@@ -68,7 +68,7 @@ func assertTaskRemoved(t *testing.T, store *Store, before *State, workspace, nam
 		t.Fatalf("task %s/%s is still in state", workspace, name)
 	}
 	want := *before
-	want.Tasks = nil
+	want.Tasks = []Task{}
 	for _, tk := range before.Tasks {
 		if tk.Workspace != workspace || tk.Name != name {
 			want.Tasks = append(want.Tasks, tk)
@@ -80,7 +80,7 @@ func assertTaskRemoved(t *testing.T, store *Store, before *State, workspace, nam
 }
 
 func TestFinish_ReturnsErrTaskNotFound_WhenTaskIsNotInState(t *testing.T) {
-	f := finishHerdr(t, workspaceListJSON(t, "w1"), nil)
+	f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), nil)
 	m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 	before := loadState(t, store)
 
@@ -94,7 +94,7 @@ func TestFinish_ReturnsErrTaskNotFound_WhenTaskIsNotInState(t *testing.T) {
 }
 
 func TestFinish_ReturnsErrTaskNotFound_WhenTaskBelongsToAnotherWorkspace(t *testing.T) {
-	f := finishHerdr(t, workspaceListJSON(t, "w1"), nil)
+	f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), nil)
 	m, store := finishManager(t, f, statusTask("blog", "fix-auth", "w1", "w1:t2", "w1:p2"))
 	before := loadState(t, store)
 
@@ -110,7 +110,7 @@ func TestFinish_ReturnsErrTaskNotFound_WhenTaskBelongsToAnotherWorkspace(t *test
 func TestFinish_RefusesBusyAgent_WithoutForce(t *testing.T) {
 	for _, status := range []string{"working", "blocked"} {
 		t.Run(status, func(t *testing.T) {
-			f := finishHerdr(t, workspaceListJSON(t, "w1"), []statusAgent{{pane: "w1:p2", status: status}})
+			f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), []statusAgent{{pane: "w1:p2", status: status}})
 			m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 			before := loadState(t, store)
 
@@ -131,7 +131,7 @@ func TestFinish_RefusesBusyAgent_WithoutForce(t *testing.T) {
 func TestFinish_ClosesTabAndRemovesTask_WhenBusyAgentIsForced(t *testing.T) {
 	for _, status := range []string{"working", "blocked"} {
 		t.Run(status, func(t *testing.T) {
-			f := finishHerdr(t, workspaceListJSON(t, "w1"), []statusAgent{{pane: "w1:p2", status: status}})
+			f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), []statusAgent{{pane: "w1:p2", status: status}})
 			m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 			before := loadState(t, store)
 
@@ -158,7 +158,7 @@ func TestFinish_ClosesTabAndRemovesTask_WhenAgentIsNotBusy(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			f := finishHerdr(t, workspaceListJSON(t, "w1"), tc.agents)
+			f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), tc.agents)
 			m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 			before := loadState(t, store)
 
@@ -178,9 +178,10 @@ func TestFinish_RemovesTaskWithoutClosingTab_WhenTaskIsClosed(t *testing.T) {
 		workspaces []byte
 		task       Task
 	}{
-		{"tab missing from tab list", workspaceListJSON(t, "w1"), statusTask("shop", "fix-auth", "w1", "w1:t9", "w1:p9")},
-		{"herdr workspace not listed", workspaceListJSON(t, "w7"), statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2")},
-		{"empty herdr ids", workspaceListJSON(t, "w1"), statusTask("shop", "fix-auth", "", "", "")},
+		{"tab missing from tab list", workspaceListJSON(t, "w1=shop"), statusTask("shop", "fix-auth", "w1", "w1:t9", "w1:p9")},
+		{"herdr workspace not listed", workspaceListJSON(t, "w7=shop"), statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2")},
+		{"herdr workspace id reused by another workspace", workspaceListJSON(t, "w1=blog"), statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2")},
+		{"empty herdr ids", workspaceListJSON(t, "w1=shop"), statusTask("shop", "fix-auth", "", "", "")},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -199,7 +200,7 @@ func TestFinish_RemovesTaskWithoutClosingTab_WhenTaskIsClosed(t *testing.T) {
 }
 
 func TestFinish_RemovesTask_WhenTabVanishesBeforeClose(t *testing.T) {
-	f := finishHerdr(t, workspaceListJSON(t, "w1"), []statusAgent{{pane: "w1:p2", status: "idle"}})
+	f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), []statusAgent{{pane: "w1:p2", status: "idle"}})
 	f.handlers["tab close"] = failWith(herdrFixture(t, "tab-close-missing.stderr"))
 	m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 	before := loadState(t, store)
@@ -213,7 +214,7 @@ func TestFinish_RemovesTask_WhenTabVanishesBeforeClose(t *testing.T) {
 }
 
 func TestFinish_KeepsTask_WhenTabCloseFailsOtherwise(t *testing.T) {
-	f := finishHerdr(t, workspaceListJSON(t, "w1"), []statusAgent{{pane: "w1:p2", status: "idle"}})
+	f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), []statusAgent{{pane: "w1:p2", status: "idle"}})
 	f.handlers["tab close"] = failWith(herdrFixture(t, "ui-busy.stderr"))
 	m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
 	before := loadState(t, store)
@@ -242,7 +243,7 @@ func TestFinish_ReturnsErrServerUnreachable_WhenHerdrIsDown(t *testing.T) {
 }
 
 func TestFinish_LeavesOtherTasksAndWorkspacesUntouched(t *testing.T) {
-	f := finishHerdr(t, workspaceListJSON(t, "w1"), []statusAgent{{pane: "w1:p2", status: "idle"}})
+	f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), []statusAgent{{pane: "w1:p2", status: "idle"}})
 	m, store := finishManager(t, f,
 		statusTask("shop", "add-cache", "w1", "w1:t3", "w1:p3"),
 		statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"),

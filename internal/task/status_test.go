@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
@@ -24,10 +25,12 @@ func listJSON(t *testing.T, key string, items []map[string]any) []byte {
 	return b
 }
 
-func workspaceListJSON(t *testing.T, ids ...string) []byte {
-	items := make([]map[string]any, 0, len(ids))
-	for _, id := range ids {
-		items = append(items, map[string]any{"workspace_id": id, "label": id})
+// workspaceListJSON lists herdr workspaces given as "id=label".
+func workspaceListJSON(t *testing.T, workspaces ...string) []byte {
+	items := make([]map[string]any, 0, len(workspaces))
+	for _, w := range workspaces {
+		id, label, _ := strings.Cut(w, "=")
+		items = append(items, map[string]any{"workspace_id": id, "label": label})
 	}
 	return listJSON(t, "workspaces", items)
 }
@@ -98,7 +101,7 @@ func TestStatus_ReturnsEmptyWithoutHerdrCalls_WhenNoTasks(t *testing.T) {
 
 func TestStatus_QueriesHerdrOncePerListedWorkspace(t *testing.T) {
 	f := newStatusHerdr(
-		workspaceListJSON(t, "w1", "w2"),
+		workspaceListJSON(t, "w1=shop", "w2=infra"),
 		agentListJSON(t),
 		map[string][]byte{"w1": tabListJSON(t, "w1", "w1:t1", "w1:t2"), "w2": tabListJSON(t, "w2", "w2:t1")},
 	)
@@ -124,7 +127,7 @@ func TestStatus_QueriesHerdrOncePerListedWorkspace(t *testing.T) {
 
 func TestStatus_MapsTasksToStatuses(t *testing.T) {
 	f := newStatusHerdr(
-		workspaceListJSON(t, "w1"),
+		workspaceListJSON(t, "w1=shop"),
 		agentListJSON(t,
 			statusAgent{"w1:p1", "blocked"},
 			statusAgent{"w1:p2", "done"},
@@ -170,7 +173,7 @@ func TestStatus_MapsTasksToStatuses(t *testing.T) {
 }
 
 func TestStatus_DoesNotQueryTabs_WhenWorkspaceIsNotListed(t *testing.T) {
-	f := newStatusHerdr(workspaceListJSON(t, "w1"), agentListJSON(t), map[string][]byte{})
+	f := newStatusHerdr(workspaceListJSON(t, "w1=shop"), agentListJSON(t), map[string][]byte{})
 	m, store := newOpenManager(t, f, shopWorkspace())
 	seedTasks(t, store, statusTask("shop", "a", "w9", "w9:t1", "w9:p1"))
 
@@ -184,9 +187,28 @@ func TestStatus_DoesNotQueryTabs_WhenWorkspaceIsNotListed(t *testing.T) {
 	f.assertCalls(t, []string{"workspace", "list"}, []string{"agent", "list"})
 }
 
+func TestStatus_ShowsClosed_WhenWorkspaceIDIsReusedByAnotherWorkspace(t *testing.T) {
+	f := newStatusHerdr(
+		workspaceListJSON(t, "w1=blog"),
+		agentListJSON(t, statusAgent{"w1:p1", "working"}),
+		map[string][]byte{"w1": tabListJSON(t, "w1", "w1:t1")},
+	)
+	m, store := newOpenManager(t, f, shopWorkspace())
+	seedTasks(t, store, statusTask("shop", "a", "w1", "w1:t1", "w1:p1"))
+
+	got, err := m.Status(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 1 || got[0].Status != StatusClosed {
+		t.Fatalf("statuses = %+v, want one closed", got)
+	}
+	f.assertCalls(t, []string{"workspace", "list"}, []string{"agent", "list"})
+}
+
 func TestStatus_KeepsTaskFields(t *testing.T) {
 	f := newStatusHerdr(
-		workspaceListJSON(t, "w1"),
+		workspaceListJSON(t, "w1=shop"),
 		agentListJSON(t, statusAgent{"w1:p1", "working"}),
 		map[string][]byte{"w1": tabListJSON(t, "w1", "w1:t1")},
 	)
@@ -246,7 +268,7 @@ func TestStatus_ShowsStopped_WhenAgentListIsEmpty(t *testing.T) {
 func TestStatus_SortsByStatusRankThenWorkspaceThenName(t *testing.T) {
 	tabs := []string{"w1:t1", "w1:t2", "w1:t3", "w1:t4", "w1:t5", "w1:t6", "w1:t7", "w1:t8", "w1:t9", "w1:t10"}
 	f := newStatusHerdr(
-		workspaceListJSON(t, "w1"),
+		workspaceListJSON(t, "w1=shop", "w2=api"),
 		agentListJSON(t,
 			statusAgent{"w1:p1", "idle"},
 			statusAgent{"w1:p2", "blocked"},
@@ -255,9 +277,9 @@ func TestStatus_SortsByStatusRankThenWorkspaceThenName(t *testing.T) {
 			statusAgent{"w1:p5", "unknown"},
 			statusAgent{"w1:p6", "futurestatus"},
 			statusAgent{"w1:p7", "blocked"},
-			statusAgent{"w1:p8", "blocked"},
+			statusAgent{"w2:p8", "blocked"},
 		),
-		map[string][]byte{"w1": tabListJSON(t, "w1", tabs...)},
+		map[string][]byte{"w1": tabListJSON(t, "w1", tabs...), "w2": tabListJSON(t, "w2", "w2:t8")},
 	)
 	m, store := newOpenManager(t, f, shopWorkspace())
 	seedTasks(t, store,
@@ -270,7 +292,7 @@ func TestStatus_SortsByStatusRankThenWorkspaceThenName(t *testing.T) {
 		statusTask("shop", "unknown", "w1", "w1:t5", "w1:p5"),
 		statusTask("shop", "future", "w1", "w1:t6", "w1:p6"),
 		statusTask("shop", "blocked-a", "w1", "w1:t7", "w1:p7"),
-		statusTask("api", "blocked-z", "w1", "w1:t8", "w1:p8"),
+		statusTask("api", "blocked-z", "w2", "w2:t8", "w2:p8"),
 	)
 
 	got, err := m.Status(context.Background())

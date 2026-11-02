@@ -46,8 +46,8 @@ func (m *Manager) Open(ctx context.Context, name string) (string, error) {
 }
 
 // ensureWorkspace returns the id of the herdr workspace for w, creating it
-// when it is not stored or no longer listed. It focuses the workspace only
-// when focus is true. The caller must hold the ops lock.
+// when it is not stored or not listed under w's name. It focuses the
+// workspace only when focus is true. The caller must hold the ops lock.
 func (m *Manager) ensureWorkspace(ctx context.Context, w workspace.Workspace, focus bool) (string, error) {
 	st, err := m.Store.Load()
 	if err != nil {
@@ -58,7 +58,7 @@ func (m *Manager) ensureWorkspace(ctx context.Context, w workspace.Workspace, fo
 		if err != nil {
 			return "", err
 		}
-		if slices.ContainsFunc(listed, func(l herdr.Workspace) bool { return l.ID == id }) {
+		if slices.ContainsFunc(listed, func(l herdr.Workspace) bool { return ownedBy(l, w.Name, id) }) {
 			if focus {
 				if err := m.Herdr.FocusWorkspace(ctx, id); err != nil {
 					return "", err
@@ -88,12 +88,24 @@ func (m *Manager) createWorkspace(ctx context.Context, w workspace.Workspace, fo
 	}
 	err = m.Store.Update(func(st *State) error {
 		st.Workspaces[w.Name] = WorkspaceState{HerdrWorkspaceID: id}
+		for i := range st.Tasks {
+			if st.Tasks[i].Workspace == w.Name {
+				st.Tasks[i].Herdr = HerdrRef{}
+			}
+		}
 		return nil
 	})
 	if err != nil {
 		return "", err
 	}
 	return id, nil
+}
+
+// ownedBy reports whether the listed herdr workspace is the one stored for
+// workspace name. herdr hands out the ids of closed workspaces again after a
+// restart, so the label must match as well.
+func ownedBy(l herdr.Workspace, name, id string) bool {
+	return id != "" && l.ID == id && l.Label == name
 }
 
 // envList renders env as KEY=value entries sorted by key.

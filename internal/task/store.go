@@ -43,6 +43,9 @@ func (s *Store) Load() (*State, error) {
 	if st.Workspaces == nil {
 		st.Workspaces = map[string]WorkspaceState{}
 	}
+	if st.Tasks == nil {
+		st.Tasks = []Task{}
+	}
 	return &st, nil
 }
 
@@ -61,6 +64,9 @@ func (s *Store) Update(fn func(*State) error) error {
 	}
 	if err := fn(st); err != nil {
 		return err
+	}
+	if st.Tasks == nil {
+		st.Tasks = []Task{}
 	}
 	data, err := json.MarshalIndent(st, "", "  ")
 	if err != nil {

@@ -160,6 +160,28 @@ func TestStoreFileHasVersion(t *testing.T) {
 	}
 }
 
+func TestStoreWritesEmptyTaskList(t *testing.T) {
+	dir := t.TempDir()
+	s := NewStore(dir)
+	if err := s.Update(addTask(sampleTask("aaaa1111"))); err != nil {
+		t.Fatal(err)
+	}
+	err := s.Update(func(st *State) error {
+		st.Tasks = nil
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(stateFile(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"tasks": []`) {
+		t.Fatalf("state.json = %s, want an empty tasks array", b)
+	}
+}
+
 func TestStoreUpdateErrorWritesNothing(t *testing.T) {
 	dir := t.TempDir()
 	s := NewStore(dir)

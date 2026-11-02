@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -154,9 +155,25 @@ func TestWsRm(t *testing.T) {
 	if _, _, err := runMultiroot(t, "ws", "add", "shop", api); err != nil {
 		t.Fatal(err)
 	}
+	store := task.NewStore(e.stateDir())
+	err := store.Update(func(s *task.State) error {
+		s.Workspaces["shop"] = task.WorkspaceState{HerdrWorkspaceID: "w1"}
+		s.Workspaces["ops"] = task.WorkspaceState{HerdrWorkspaceID: "w2"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	if _, _, err := runMultiroot(t, "ws", "rm", "shop"); err != nil {
 		t.Fatal(err)
+	}
+	st, err := store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := map[string]task.WorkspaceState{"ops": {HerdrWorkspaceID: "w2"}}; !reflect.DeepEqual(st.Workspaces, want) {
+		t.Errorf("state workspaces = %+v, want %+v", st.Workspaces, want)
 	}
 	if _, err := os.Stat(e.workspaceFile("shop")); !os.IsNotExist(err) {
 		t.Errorf("workspace file still exists: %v", err)

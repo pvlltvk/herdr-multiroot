@@ -89,7 +89,7 @@ Stored in `state.json`. A task outlives its tab: closing the tab or restarting h
 
 Per workspace, state also holds the herdr `workspace_id` once the workspace has been opened.
 
-**Identity rule:** map tasks to herdr by stored ids (verified stable across closing other workspaces and across a herdr restart), with the labels `<workspace>` / `<task>` as a fallback for reconciliation. Never rely on env vars inside panes: herdr does not restore them after a restart.
+**Identity rule:** map tasks to herdr by stored ids (verified stable across closing other workspaces and across a herdr restart), with the labels `<workspace>` / `<task>` as a fallback for reconciliation. A stored workspace id counts only while herdr lists it with the workspace's name as its label: after a restart herdr hands out the ids of closed workspaces again (verified on 0.9.5: close `w3`, restart, the next new workspace is `w3`), so an id alone can point to an unrelated workspace. When multiroot creates a new herdr workspace for a workspace, the stored tab and pane ids of its tasks are cleared, since their tabs went with the old one. Never rely on env vars inside panes: herdr does not restore them after a restart.
 
 ## Starting a task
 
@@ -121,7 +121,7 @@ herdr relaunches a pane's agent after a restart if a reporter registered a resum
 
 ## Opening a workspace
 
-If the stored herdr `workspace_id` still exists, focus it. Otherwise `herdr workspace create --cwd <primary_repo> --label <name> --env K=V…`, rename its first tab to `home` (`herdr tab rename <tab_id> home`), store the id.
+If the stored herdr `workspace_id` still exists with the workspace's name as its label, focus it. Otherwise `herdr workspace create --cwd <primary_repo> --label <name> --env K=V…`, rename its first tab to `home` (`herdr tab rename <tab_id> home`), store the id.
 
 ## Finishing a task
 
@@ -221,7 +221,7 @@ Facts the implementation relies on (verified on herdr 0.9.5):
 - Only one popup can be open; opening another returns `ui_busy`.
 - `workspace create` / `tab create` accept `--cwd`, `--label`, `--env`, `--no-focus` and return the new ids as JSON.
 - Workspace status rolls up from its tabs (`blocked` wins over `idle`); every tab has its own `agent_status`.
-- After a herdr restart, workspaces, tabs, labels, ids and cwd are restored; processes are not; env vars are not; a pane with a registered resume command relaunches it.
+- After a herdr restart, workspaces, tabs, labels, ids and cwd are restored; processes are not; env vars are not; a pane with a registered resume command relaunches it. Ids of workspaces closed before the restart are handed out again; tab numbers within a surviving workspace keep counting up.
 - Linked plugins are global to the user (all herdr sessions).
 - A newly started agent appears in `agent list` only after a moment; poll briefly instead of treating "no agent yet" as an error.
 - On herdr 0.9.1 all commands above work (`workspace`/`tab` create, rename, list, focus, close; `pane run`/`read`; `agent list`; plugin link, action invoke, popup pane open) except a resume argv in `report-agent-session`.

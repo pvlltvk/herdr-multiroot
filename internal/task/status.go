@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"context"
 	"slices"
+
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 )
 
 // Task statuses multiroot derives itself; the others are herdr agent statuses.
@@ -50,14 +52,13 @@ func (m *Manager) liveStatuses(ctx context.Context, tasks []Task) ([]TaskStatus,
 	if err != nil {
 		return nil, err
 	}
-	listed := map[string]bool{}
-	for _, w := range workspaces {
-		listed[w.ID] = true
+	live := func(t Task) bool {
+		return slices.ContainsFunc(workspaces, func(l herdr.Workspace) bool { return ownedBy(l, t.Workspace, t.Herdr.WorkspaceID) })
 	}
 
 	var wanted []string
 	for _, t := range tasks {
-		if id := t.Herdr.WorkspaceID; listed[id] && !slices.Contains(wanted, id) {
+		if id := t.Herdr.WorkspaceID; live(t) && !slices.Contains(wanted, id) {
 			wanted = append(wanted, id)
 		}
 	}
@@ -84,7 +85,7 @@ func (m *Manager) liveStatuses(ctx context.Context, tasks []Task) ([]TaskStatus,
 	out := make([]TaskStatus, 0, len(tasks))
 	for _, t := range tasks {
 		status := StatusClosed
-		if h := t.Herdr; listed[h.WorkspaceID] && tabs[h.TabID] {
+		if h := t.Herdr; live(t) && tabs[h.TabID] {
 			status = StatusStopped
 			if s, ok := agentStatus[h.PaneID]; ok {
 				status = s
