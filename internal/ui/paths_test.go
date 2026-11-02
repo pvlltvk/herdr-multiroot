@@ -30,14 +30,14 @@ func TestContextDir(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := contextDir(env(tt.json), cwd); got != tt.want {
-				t.Errorf("contextDir() = %q, want %q", got, tt.want)
+			if got := ContextDir(env(tt.json), cwd); got != tt.want {
+				t.Errorf("ContextDir() = %q, want %q", got, tt.want)
 			}
 		})
 	}
 	failing := func() (string, error) { return "", errors.New("gone") }
-	if got := contextDir(env(""), failing); got != "" {
-		t.Errorf("contextDir() without cwd = %q, want empty", got)
+	if got := ContextDir(env(""), failing); got != "" {
+		t.Errorf("ContextDir() without cwd = %q, want empty", got)
 	}
 }
 

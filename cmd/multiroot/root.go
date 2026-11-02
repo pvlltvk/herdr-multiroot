@@ -50,9 +50,13 @@ func runUI(_ *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	home, _ := os.UserHomeDir()
 	return ui.RunStartForm(ui.StartFormOptions{
 		Workspaces: list,
 		Agents:     slices.Sorted(maps.Keys(adapter.Builtin())),
+		Create:     a.workspaces.Create,
+		Dir:        ui.ContextDir(os.Getenv, os.Getwd),
+		Home:       home,
 		Start: func(ctx context.Context, o task.StartOpts) (task.StartResult, error) {
 			m, err := a.manager()
 			if err != nil {

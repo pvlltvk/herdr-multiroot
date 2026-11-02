@@ -94,3 +94,5 @@ func (m *importForm) View() string {
 	b.WriteString("\n\nenter import · esc back")
 	return b.String()
 }
+
+func (m *importForm) Init() tea.Cmd { return m.path.Focus() }

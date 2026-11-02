@@ -295,3 +295,5 @@ func (m *wsForm) repoPaths() []string {
 }
 
 func (m *wsForm) focusAdd() bool { return m.focus == focusAdd }
+
+func (m *wsForm) Init() tea.Cmd { return m.setFocus(m.focus) }

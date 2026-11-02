@@ -8,10 +8,10 @@ import (
 	"strings"
 )
 
-// contextDir is the directory the user was in when the popup opened: the
+// ContextDir is the directory the user was in when the popup opened: the
 // focused pane's cwd from herdr's plugin context, else the process cwd. The
 // popup itself runs in the plugin's root, so its own cwd says nothing.
-func contextDir(getenv func(string) string, getwd func() (string, error)) string {
+func ContextDir(getenv func(string) string, getwd func() (string, error)) string {
 	var ctx struct {
 		FocusedPaneCwd string `json:"focused_pane_cwd"`
 	}

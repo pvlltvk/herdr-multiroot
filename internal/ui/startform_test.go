@@ -68,18 +68,138 @@ func view(m tea.Model) string {
 	return m.View().Content
 }
 
-func TestStartFormHintWithoutWorkspaces(t *testing.T) {
-	r := &startRecorder{}
-	m := newStartForm(StartFormOptions{Start: r.start})
-	if v := view(m); !strings.Contains(v, "multiroot ws add") {
-		t.Errorf("view %q should explain how to add a workspace", v)
+func TestStartFormListsCreateEntriesAfterWorkspaces(t *testing.T) {
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: (&startRecorder{}).start})
+	m.Init()
+	v := view(m)
+	order := []string{"shop", "ops", "+ New workspace…", "+ Import .code-workspace…"}
+	last := -1
+	for _, want := range order {
+		i := strings.Index(v, want)
+		if i <= last {
+			t.Fatalf("view lacks %q after the previous entries:\n%s", want, v)
+		}
+		last = i
 	}
-	_, cmd := m.Update(press("x"))
-	if !isQuit(cmd) {
-		t.Error("any key should close the hint")
+}
+
+func TestStartFormWithoutWorkspacesOffersOnlyCreateEntries(t *testing.T) {
+	r := &startRecorder{}
+	m := newStartForm(StartFormOptions{Agents: []string{"claude"}, Start: r.start})
+	m.Init()
+	v := view(m)
+	if !strings.Contains(v, "+ New workspace…") || !strings.Contains(v, "+ Import .code-workspace…") {
+		t.Errorf("view lacks the create entries:\n%s", v)
+	}
+	if strings.Contains(v, "multiroot ws add") {
+		t.Errorf("view still shows the CLI hint:\n%s", v)
+	}
+	m.Update(key("enter"))
+	if !strings.Contains(view(m), "multiroot · new workspace") {
+		t.Errorf("enter on the first entry did not open the workspace form:\n%s", view(m))
 	}
 	if r.count() != 0 {
-		t.Error("start called from the hint screen")
+		t.Error("start called")
+	}
+}
+
+func TestStartFormOpensSubForms(t *testing.T) {
+	tests := []struct {
+		downs int
+		title string
+	}{
+		{2, "multiroot · new workspace"},
+		{3, "multiroot · import .code-workspace"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.title, func(t *testing.T) {
+			r := &startRecorder{}
+			m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
+			m.Init()
+			for range tt.downs {
+				m.Update(key("down"))
+			}
+			m.Update(key("enter"))
+			if v := view(m); !strings.Contains(v, tt.title) {
+				t.Errorf("view does not show %q:\n%s", tt.title, v)
+			}
+			if r.count() != 0 {
+				t.Error("start called")
+			}
+		})
+	}
+}
+
+func TestStartFormReturnsWithSavedWorkspaceSelected(t *testing.T) {
+	e := newFormEnv(t)
+	api := e.repo(t, "src/api")
+	r := &startRecorder{}
+	m := newStartForm(StartFormOptions{
+		Workspaces: shop(), Agents: []string{"claude"}, Start: r.start,
+		Create: e.store.Create, Dir: api, Home: e.home,
+	})
+	m.Init()
+	m.Update(key("down"))
+	m.Update(key("down"))
+	m.Update(key("enter"))
+
+	_, cmd := m.Update(key("ctrl+s"))
+	saved := msgOf(cmd)
+	if _, ok := saved.(workspaceSavedMsg); !ok {
+		t.Fatalf("ctrl+s in the workspace form returned %#v", saved)
+	}
+	m.Update(saved)
+
+	if v := view(m); !strings.Contains(v, "api (1 repos)") || !strings.Contains(v, "start a task") {
+		t.Fatalf("start form does not list the new workspace:\n%s", v)
+	}
+	if m.ws != "api" {
+		t.Errorf("selected workspace = %q, want api", m.ws)
+	}
+	if got := m.form.GetFocusedField().GetKey(); got != "task" {
+		t.Errorf("focused field = %q, want task", got)
+	}
+
+	m.name = "t1"
+	runStart(t, m.submit())
+	want := task.StartOpts{Workspace: "api", Task: "t1", Focus: true}
+	if r.count() != 1 || r.calls[0] != want {
+		t.Fatalf("start calls = %+v, want [%+v]", r.calls, want)
+	}
+}
+
+func TestStartFormEscFromSubFormRestoresStartForm(t *testing.T) {
+	for downs, entry := range map[int]string{2: newWorkspaceEntry, 3: importWorkspaceEntry} {
+		e := newFormEnv(t)
+		r := &startRecorder{}
+		m := newStartForm(StartFormOptions{
+			Workspaces: shop(), Agents: []string{"claude"}, Start: r.start,
+			Create: e.store.Create, Dir: e.home, Home: e.home,
+		})
+		m.Init()
+		m.name = "half-typed"
+		for range downs {
+			m.Update(key("down"))
+		}
+		m.Update(key("enter"))
+
+		_, cmd := m.Update(key("esc"))
+		back := msgOf(cmd)
+		if _, ok := back.(formBackMsg); !ok {
+			t.Fatalf("esc in the sub-form returned %#v", back)
+		}
+		if _, cmd := m.Update(back); isQuit(cmd) {
+			t.Fatal("leaving a sub-form closed the popup")
+		}
+		if v := view(m); !strings.Contains(v, "start a task") {
+			t.Fatalf("not back on the start form:\n%s", v)
+		}
+		if m.ws != entry || m.name != "half-typed" {
+			t.Errorf("selection %q, task name %q: want the picked entry and the typed name kept", m.ws, m.name)
+		}
+		if files := e.files(t); len(files) != 0 || r.count() != 0 {
+			t.Errorf("files %q, start calls %d: want none", files, r.count())
+		}
 	}
 }
 
