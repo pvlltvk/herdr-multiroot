@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // IsWorkTree reports whether dir exists and is inside a git work tree.
@@ -46,10 +47,20 @@ func TopLevel(ctx context.Context, dir string) (string, error) {
 	return strings.TrimSpace(string(out)), nil
 }
 
+// waitDelay bounds the wait for a killed git's output pipes, which a child
+// such as a hook's sleep can hold open long after git is gone.
+const waitDelay = 500 * time.Millisecond
+
+func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd.WaitDelay = waitDelay
+	return cmd
+}
+
 // output runs git in dir and returns its stdout. A failure names the
 // command and carries git's stderr.
 func output(ctx context.Context, dir string, args ...string) ([]byte, error) {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := command(ctx, dir, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -78,7 +89,7 @@ func ResolveCommit(ctx context.Context, dir, ref string) (string, error) {
 
 // BranchExists reports whether the local branch exists in dir.
 func BranchExists(ctx context.Context, dir, branch string) (bool, error) {
-	err := exec.CommandContext(ctx, "git", "-C", dir, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run()
+	err := command(ctx, dir, "show-ref", "--verify", "--quiet", "refs/heads/"+branch).Run()
 	var exitErr *exec.ExitError
 	if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 		return false, nil
