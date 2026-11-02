@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ func (r *startRecorder) count() int {
 func shop() []workspace.Workspace {
 	return []workspace.Workspace{
 		{Name: "shop", DefaultAgent: "claude", Repos: []workspace.Repo{{Path: "/src/api"}, {Path: "/src/web"}}},
-		{Name: "ops", Repos: []workspace.Repo{{Path: "/src/infra"}}},
+		{Name: "ops", Isolate: true, Repos: []workspace.Repo{{Path: "/src/infra"}}},
 	}
 }
 
@@ -162,8 +163,8 @@ func TestStartFormReturnsWithSavedWorkspaceSelected(t *testing.T) {
 
 	m.name = "t1"
 	runStart(t, m.submit())
-	want := task.StartOpts{Workspace: "api", Task: "t1", Focus: true}
-	if r.count() != 1 || r.calls[0] != want {
+	want := task.StartOpts{Workspace: "api", Task: "t1", Isolate: new(bool), Focus: true}
+	if r.count() != 1 || !sameOpts(r.calls[0], want) {
 		t.Fatalf("start calls = %+v, want [%+v]", r.calls, want)
 	}
 }
@@ -236,8 +237,8 @@ func TestStartFormSubmitStartsWithFormValues(t *testing.T) {
 		t.Errorf("starting view should name the task: %q", view(m))
 	}
 	msg := runStart(t, cmd)
-	want := task.StartOpts{Workspace: "shop", Task: "t1", Agent: "", Focus: true}
-	if r.count() != 1 || r.calls[0] != want {
+	want := task.StartOpts{Workspace: "shop", Task: "t1", Agent: "", Isolate: new(bool), Focus: true}
+	if r.count() != 1 || !sameOpts(r.calls[0], want) {
 		t.Fatalf("start calls = %+v, want [%+v]", r.calls, want)
 	}
 	if _, cmd := m.Update(msg); !isQuit(cmd) {
@@ -278,22 +279,100 @@ func TestStartFormWarningsStayUntilKey(t *testing.T) {
 }
 
 func TestStartFormStalledStartTimesOut(t *testing.T) {
-	r := &startRecorder{block: make(chan struct{})}
-	t.Cleanup(func() { close(r.block) })
-	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start, Timeout: 50 * time.Millisecond})
+	var returned atomic.Bool
+	start := func(ctx context.Context, o task.StartOpts) (task.StartResult, error) {
+		<-ctx.Done()
+		time.Sleep(200 * time.Millisecond) // rolling back
+		returned.Store(true)
+		return task.StartResult{}, ctx.Err()
+	}
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: start, Timeout: 50 * time.Millisecond})
 	m.ws, m.name = "shop", "t1"
 	cmd := m.submit()
 
 	if _, c := m.Update(press("x")); isQuit(c) {
 		t.Fatal("keys while starting must not close the popup")
 	}
-	msg := runStart(t, cmd)
+	_, next := m.Update(runStart(t, cmd))
+	if v := view(m); !strings.Contains(v, "cancelling") {
+		t.Errorf("after the timeout the view should say it is cancelling: %q", v)
+	}
+	if _, c := m.Update(press("x")); isQuit(c) {
+		t.Fatal("keys while cancelling must not close the popup")
+	}
+	msg := runStart(t, next)
+	if !returned.Load() {
+		t.Fatal("the timeout was reported before the start returned")
+	}
 	if _, c := m.Update(msg); isQuit(c) {
 		t.Fatal("a timeout must stay on screen")
 	}
 	if v := view(m); !strings.Contains(v, "timed out") {
 		t.Errorf("view %q should report the timeout", v)
 	}
+}
+
+func TestStartFormCtrlCLeavesWhileCancelling(t *testing.T) {
+	r := &startRecorder{block: make(chan struct{})}
+	t.Cleanup(func() { close(r.block) })
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start, Timeout: 50 * time.Millisecond})
+	m.ws, m.name = "shop", "t1"
+	m.Update(runStart(t, m.submit()))
+	if _, c := m.Update(key("ctrl+c")); !isQuit(c) {
+		t.Error("ctrl+c while cancelling should leave the popup")
+	}
+}
+
+func TestStartFormIsolatePresetFollowsWorkspace(t *testing.T) {
+	r := &startRecorder{}
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
+	pump(m, m.Init())
+	if !strings.Contains(view(m), "Isolate in worktrees") {
+		t.Fatalf("the form has no isolate field:\n%s", view(m))
+	}
+	if m.ws != "shop" || m.isolate {
+		t.Fatalf("on shop (isolate = false): ws %q, isolate %v", m.ws, m.isolate)
+	}
+	pump(m, cmdOf(key("down")))
+	if m.ws != "ops" || !m.isolate {
+		t.Errorf("after selecting ops (isolate = true): ws %q, isolate %v", m.ws, m.isolate)
+	}
+	pump(m, cmdOf(key("up")))
+	if m.ws != "shop" || m.isolate {
+		t.Errorf("back on shop: ws %q, isolate %v", m.ws, m.isolate)
+	}
+
+	pump(m, cmdOf(key("down")))
+	m.name = "t1"
+	runStart(t, m.submit())
+	if r.count() != 1 || r.calls[0].Isolate == nil || !*r.calls[0].Isolate {
+		t.Errorf("start calls = %+v, want Isolate = true for ops", r.calls)
+	}
+}
+
+func TestStartFormIsolatedStartsGetTheLongerTimeout(t *testing.T) {
+	for _, isolate := range []bool{false, true} {
+		var left time.Duration
+		start := func(ctx context.Context, o task.StartOpts) (task.StartResult, error) {
+			d, _ := ctx.Deadline()
+			left = time.Until(d)
+			return task.StartResult{}, nil
+		}
+		m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: start, Timeout: time.Second, IsolatedTimeout: time.Hour})
+		m.ws, m.name, m.isolate = "shop", "t1", isolate
+		runStart(t, m.submit())
+		if long := left > time.Minute; long != isolate {
+			t.Errorf("isolate %v: start had %s left, want the %s timeout", isolate, left, map[bool]string{false: "shared", true: "isolated"}[isolate])
+		}
+	}
+}
+
+func sameOpts(a, b task.StartOpts) bool {
+	if (a.Isolate == nil) != (b.Isolate == nil) || a.Isolate != nil && *a.Isolate != *b.Isolate {
+		return false
+	}
+	a.Isolate, b.Isolate = nil, nil
+	return a == b
 }
 
 func TestStartFormTaskNameErrors(t *testing.T) {
@@ -383,7 +462,7 @@ func runStart(t *testing.T, cmd tea.Cmd) tea.Msg {
 // findStarted runs cmd, descending into batches, and returns the startedMsg.
 func findStarted(cmd tea.Cmd) tea.Msg {
 	switch msg := cmd().(type) {
-	case startedMsg:
+	case startedMsg, startTimedOutMsg:
 		return msg
 	case tea.BatchMsg:
 		for _, c := range msg {
@@ -399,7 +478,9 @@ func findStarted(cmd tea.Cmd) tea.Msg {
 }
 
 func findStartedNoTick(cmd tea.Cmd) (tea.Msg, bool) {
-	msg := cmd()
-	m, ok := msg.(startedMsg)
-	return m, ok
+	switch msg := cmd().(type) {
+	case startedMsg, startTimedOutMsg:
+		return msg, true
+	}
+	return nil, false
 }

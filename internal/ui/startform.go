@@ -20,18 +20,23 @@ import (
 // DefaultStartTimeout bounds a whole start from the popup.
 const DefaultStartTimeout = 30 * time.Second
 
+// DefaultIsolatedStartTimeout bounds an isolated start, which checks out a
+// worktree per repo first.
+const DefaultIsolatedStartTimeout = 5 * time.Minute
+
 // StartFunc starts a task; *task.Manager's Start method satisfies it.
 type StartFunc func(ctx context.Context, o task.StartOpts) (task.StartResult, error)
 
 // StartFormOptions configures the start form.
 type StartFormOptions struct {
-	Workspaces []workspace.Workspace
-	Agents     []string
-	Start      StartFunc
-	Timeout    time.Duration
-	Create     CreateFunc // saves a workspace made in the popup
-	Dir        string     // the focused pane's directory
-	Home       string
+	Workspaces      []workspace.Workspace
+	Agents          []string
+	Start           StartFunc
+	Timeout         time.Duration
+	IsolatedTimeout time.Duration
+	Create          CreateFunc // saves a workspace made in the popup
+	Dir             string     // the focused pane's directory
+	Home            string
 }
 
 // Select values for the create entries; workspace names are slugs, so they
@@ -69,6 +74,13 @@ type startedMsg struct {
 	err error
 }
 
+// startTimedOutMsg reports a start whose deadline passed; done delivers its
+// result once it has rolled back.
+type startTimedOutMsg struct {
+	done    <-chan startedMsg
+	timeout time.Duration
+}
+
 type startForm struct {
 	opts    StartFormOptions
 	phase   phase
@@ -77,6 +89,9 @@ type startForm struct {
 	spinner spinner.Model
 
 	ws, name, agent string
+	isolate         bool
+	presetFor       string // the workspace whose isolate setting isolate was last set from
+	cancelling      bool
 	// movingBack is set by a shift+tab until the next key: huh validates a
 	// field whenever it loses focus, and an empty task name is only an error
 	// when the user moves on.
@@ -88,6 +103,9 @@ type startForm struct {
 func newStartForm(o StartFormOptions) *startForm {
 	if o.Timeout == 0 {
 		o.Timeout = DefaultStartTimeout
+	}
+	if o.IsolatedTimeout == 0 {
+		o.IsolatedTimeout = DefaultIsolatedStartTimeout
 	}
 	m := &startForm{opts: o, spinner: spinner.New(), phase: phaseForm}
 	m.buildForm()
@@ -112,7 +130,28 @@ func (m *startForm) buildForm() {
 		huh.NewSelect[string]().Key("workspace").Title("Workspace").Options(wsOptions...).Value(&m.ws),
 		huh.NewInput().Key("task").Title("Task name").Placeholder("fix-auth").Validate(m.checkTaskName).Value(&m.name),
 		huh.NewSelect[string]().Key("agent").Title("Agent").Options(agentOptions...).Value(&m.agent),
+		huh.NewConfirm().Key("isolate").Title("Isolate in worktrees").Value(&m.isolate),
 	)).WithShowHelp(true)
+	m.presetIsolate()
+}
+
+// presetIsolate sets the isolate field from the selected workspace's
+// setting whenever the selection changes.
+func (m *startForm) presetIsolate() {
+	ws := m.ws
+	if ws == "" && len(m.opts.Workspaces) > 0 {
+		ws = m.opts.Workspaces[0].Name
+	}
+	if ws == m.presetFor {
+		return
+	}
+	m.presetFor = ws
+	m.isolate = false
+	for _, w := range m.opts.Workspaces {
+		if w.Name == ws {
+			m.isolate = w.Isolate
+		}
+	}
 }
 
 func (m *startForm) checkTaskName(name string) error {
@@ -195,6 +234,7 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if f, ok := form.(*huh.Form); ok {
 			m.form = f
 		}
+		m.presetIsolate()
 		if isKey && onWorkspace && isCreateEntry(m.ws) && (k.String() == "enter" || k.String() == "tab") {
 			return m, m.openSub()
 		}
@@ -212,6 +252,21 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		switch msg := msg.(type) {
 		case startedMsg:
 			return m.finish(msg)
+		case startTimedOutMsg:
+			m.cancelling = true
+			return m, func() tea.Msg {
+				r := <-msg.done
+				if r.err != nil {
+					r.err = fmt.Errorf("start timed out after %s: %w", msg.timeout, r.err)
+				}
+				return r
+			}
+		case tea.KeyPressMsg:
+			// Leaving while cancelling may cut a rollback short; it is the
+			// way out of a start stuck waiting for another multiroot.
+			if m.cancelling && msg.String() == "ctrl+c" {
+				return m, tea.Quit
+			}
 		case spinner.TickMsg:
 			var cmd tea.Cmd
 			m.spinner, cmd = m.spinner.Update(msg)
@@ -225,23 +280,28 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // result arrives as a startedMsg.
 func (m *startForm) submit() tea.Cmd {
 	m.phase = phaseStarting
-	opts := task.StartOpts{Workspace: m.ws, Task: m.name, Agent: m.agent, Focus: true}
+	isolate := m.isolate
+	opts := task.StartOpts{Workspace: m.ws, Task: m.name, Agent: m.agent, Isolate: &isolate, Focus: true}
 	start, timeout := m.opts.Start, m.opts.Timeout
+	if isolate {
+		timeout = m.opts.IsolatedTimeout
+	}
 	run := func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
-		defer cancel()
 		done := make(chan startedMsg, 1)
 		go func() {
+			defer cancel()
 			res, err := start(ctx, opts)
 			done <- startedMsg{res: res, err: err}
 		}()
-		// Start may block outside herdr calls (the ops lock), where the
-		// context does not reach, so the timeout is enforced here too.
+		// Start may block where the context does not reach (the ops lock),
+		// so the timeout is reported here; the popup then waits for Start
+		// to roll back before it can close.
 		select {
 		case msg := <-done:
 			return msg
 		case <-ctx.Done():
-			return startedMsg{err: fmt.Errorf("start timed out after %s", timeout)}
+			return startTimedOutMsg{done: done, timeout: timeout}
 		}
 	}
 	return tea.Batch(m.spinner.Tick, run)
@@ -273,6 +333,9 @@ func (m *startForm) View() tea.View {
 	case phaseForm:
 		return tea.NewView("multiroot · start a task\n\n" + m.form.View())
 	case phaseStarting:
+		if m.cancelling {
+			return tea.NewView(fmt.Sprintf("%s Starting %s timed out; cancelling… (ctrl+c leaves now)", m.spinner.View(), m.name))
+		}
 		return tea.NewView(fmt.Sprintf("%s Starting %s in %s…", m.spinner.View(), m.name, m.ws))
 	default:
 		return tea.NewView(m.message)

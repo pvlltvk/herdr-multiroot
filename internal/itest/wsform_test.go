@@ -86,6 +86,8 @@ func TestPluginWorkspaceCreate(t *testing.T) {
 	e.herdrCmd("pane", "send-text", pane, "t1")
 	e.herdrCmd("pane", "send-keys", pane, "enter")
 	e.herdrCmd("pane", "send-keys", pane, "enter")
+	waitFor("the isolate field", "Isolate in worktrees")
+	e.herdrCmd("pane", "send-keys", pane, "enter")
 	eventually(t, 10*time.Second, "task t1 in workspace api", func() bool {
 		return e.state().Find("api", "t1") != nil
 	})
