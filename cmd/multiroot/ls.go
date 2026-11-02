@@ -16,6 +16,8 @@ type lsEntry struct {
 	Task      string  `json:"task"`
 	Agent     string  `json:"agent"`
 	Status    string  `json:"status"`
+	Isolated  bool    `json:"isolated"`
+	Branch    string  `json:"branch"`
 	Herdr     lsHerdr `json:"herdr"`
 }
 
@@ -59,6 +61,7 @@ func printLsJSON(cmd *cobra.Command, list []task.TaskStatus) error {
 	for _, s := range list {
 		entries = append(entries, lsEntry{
 			ID: s.ID, Workspace: s.Workspace, Task: s.Name, Agent: s.Agent, Status: s.Status,
+			Isolated: s.Isolated, Branch: s.Branch,
 			Herdr: lsHerdr{WorkspaceID: s.Herdr.WorkspaceID, TabID: s.Herdr.TabID, PaneID: s.Herdr.PaneID},
 		})
 	}
@@ -76,9 +79,13 @@ func printLsTable(cmd *cobra.Command, list []task.TaskStatus) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 4, 2, ' ', 0)
-	fmt.Fprintln(tw, "WORKSPACE\tTASK\tAGENT\tSTATUS")
+	fmt.Fprintln(tw, "WORKSPACE\tTASK\tAGENT\tISOLATED\tSTATUS")
 	for _, s := range list {
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\n", s.Workspace, s.Name, s.Agent, s.Status)
+		isolated := ""
+		if s.Isolated {
+			isolated = "yes"
+		}
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\n", s.Workspace, s.Name, s.Agent, isolated, s.Status)
 	}
 	return tw.Flush()
 }

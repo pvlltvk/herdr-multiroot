@@ -74,10 +74,9 @@ func lsTask(id, ws, name, tab, pane string) task.Task {
 func TestLsJSON(t *testing.T) {
 	e := newTestEnv(t)
 	liveHerdr(t)
-	seedLsTasks(t, e,
-		lsTask("aaaa1111", "shop", "fix-auth", "w1:t2", "w1:p2"),
-		lsTask("bbbb2222", "shop", "add-cache", "w1:t1", "w1:p1"),
-	)
+	isolated := lsTask("aaaa1111", "shop", "fix-auth", "w1:t2", "w1:p2")
+	isolated.Isolated, isolated.Branch = true, "multiroot/shop/fix-auth"
+	seedLsTasks(t, e, isolated, lsTask("bbbb2222", "shop", "add-cache", "w1:t1", "w1:p1"))
 
 	out, _, err := runMultiroot(t, "ls", "--json")
 	if err != nil {
@@ -91,10 +90,12 @@ func TestLsJSON(t *testing.T) {
 	want := []map[string]any{
 		{
 			"id": "aaaa1111", "workspace": "shop", "task": "fix-auth", "agent": "claude", "status": "working",
+			"isolated": true, "branch": "multiroot/shop/fix-auth",
 			"herdr": map[string]any{"workspace_id": "w1", "tab_id": "w1:t2", "pane_id": "w1:p2"},
 		},
 		{
 			"id": "bbbb2222", "workspace": "shop", "task": "add-cache", "agent": "claude", "status": "stopped",
+			"isolated": false, "branch": "",
 			"herdr": map[string]any{"workspace_id": "w1", "tab_id": "w1:t1", "pane_id": "w1:p1"},
 		},
 	}
@@ -122,7 +123,7 @@ func TestLsJSONHasExactlyTheDocumentedKeys(t *testing.T) {
 		keys = append(keys, k)
 	}
 	slices.Sort(keys)
-	if want := []string{"agent", "herdr", "id", "status", "task", "workspace"}; !reflect.DeepEqual(keys, want) {
+	if want := []string{"agent", "branch", "herdr", "id", "isolated", "status", "task", "workspace"}; !reflect.DeepEqual(keys, want) {
 		t.Fatalf("keys = %v, want %v", keys, want)
 	}
 	var ref map[string]string
@@ -151,10 +152,9 @@ func TestLsJSONPrintsEmptyArray_WhenNoTasks(t *testing.T) {
 func TestLsTable(t *testing.T) {
 	e := newTestEnv(t)
 	liveHerdr(t)
-	seedLsTasks(t, e,
-		lsTask("bbbb2222", "shop", "add-cache", "w1:t1", "w1:p1"),
-		lsTask("aaaa1111", "shop", "fix-auth", "w1:t2", "w1:p2"),
-	)
+	isolated := lsTask("aaaa1111", "shop", "fix-auth", "w1:t2", "w1:p2")
+	isolated.Isolated = true
+	seedLsTasks(t, e, lsTask("bbbb2222", "shop", "add-cache", "w1:t1", "w1:p1"), isolated)
 
 	out, _, err := runMultiroot(t, "ls")
 	if err != nil {
@@ -165,14 +165,14 @@ func TestLsTable(t *testing.T) {
 	if len(lines) != 3 {
 		t.Fatalf("output %q, want a header and 2 rows", out)
 	}
-	header := strings.ToLower(lines[0])
-	for _, col := range []string{"workspace", "task", "agent", "status"} {
-		if !strings.Contains(header, col) {
-			t.Errorf("header %q lacks column %q", lines[0], col)
-		}
+	if got, want := strings.Fields(lines[0]), []string{"WORKSPACE", "TASK", "AGENT", "ISOLATED", "STATUS"}; !slices.Equal(got, want) {
+		t.Errorf("header %q, want columns %q", lines[0], want)
+	}
+	if strings.Contains(lines[2], "yes") {
+		t.Errorf("shared task row %q says yes", lines[2])
 	}
 	for i, row := range [][]string{
-		{"shop", "fix-auth", "claude", "working"},
+		{"shop", "fix-auth", "claude", "yes", "working"},
 		{"shop", "add-cache", "claude", "stopped"},
 	} {
 		fields := strings.Fields(lines[i+1])
