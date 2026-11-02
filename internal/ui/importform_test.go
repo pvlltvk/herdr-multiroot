@@ -111,6 +111,26 @@ func TestImportFormPrefillsWorkspaceForm(t *testing.T) {
 	}
 }
 
+func TestImportFormAddsRelativeToContextDir(t *testing.T) {
+	e := newFormEnv(t)
+	e.repo(t, "src/shop/api")
+	e.repo(t, "src/work/extra")
+	e.write(t, "src/shop/shop.code-workspace", `{"folders": [{"path": "api"}]}`)
+
+	m := e.importForm(filepath.Join(e.home, "src", "work"))
+	typeImport(m, "../shop/shop.code-workspace")
+	m.Update(key("enter"))
+	if m.form == nil {
+		t.Fatalf("import failed: %q", m.message)
+	}
+	typeImport(m, "extra")
+	m.Update(key("enter"))
+
+	if got, want := m.form.repoPaths(), []string{"~/src/shop/api", "~/src/work/extra"}; !reflect.DeepEqual(got, want) {
+		t.Errorf("repos = %q, want %q; view:\n%s", got, want, m.View())
+	}
+}
+
 func TestImportFormShowsParseErrors(t *testing.T) {
 	tests := []struct {
 		name, content, reason string

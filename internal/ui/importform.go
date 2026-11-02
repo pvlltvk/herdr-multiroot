@@ -73,7 +73,7 @@ func (m *importForm) open() {
 	}
 	m.form = newWorkspaceForm(wsFormOptions{
 		Title:  "import " + filepath.Base(file),
-		Dir:    filepath.Dir(file),
+		Dir:    m.opts.Dir,
 		Home:   m.opts.Home,
 		Taken:  m.opts.Taken,
 		Create: m.opts.Create,
