@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -85,7 +86,8 @@ func commonPrefix(list []string) string {
 	p := list[0]
 	for _, s := range list[1:] {
 		for !strings.HasPrefix(s, p) {
-			p = p[:len(p)-1]
+			_, n := utf8.DecodeLastRuneInString(p)
+			p = p[:len(p)-n]
 		}
 	}
 	return p

@@ -230,6 +230,22 @@ func TestWorkspaceFormTabCompletes(t *testing.T) {
 	}
 }
 
+func TestCommonPrefixKeepsRunesWhole(t *testing.T) {
+	tests := []struct {
+		in   []string
+		want string
+	}{
+		{[]string{"~/src/shop-api/", "~/src/shop-web/"}, "~/src/shop-"},
+		{[]string{"~/u/α/", "~/u/β/"}, "~/u/"},
+		{[]string{"~/u/αx/", "~/u/αy/"}, "~/u/α"},
+	}
+	for _, tt := range tests {
+		if got := commonPrefix(tt.in); got != tt.want {
+			t.Errorf("commonPrefix(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
 func TestWorkspaceFormRemove(t *testing.T) {
 	e := newFormEnv(t)
 	api := e.repo(t, "src/api")
