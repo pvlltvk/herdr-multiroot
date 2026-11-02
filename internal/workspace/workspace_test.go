@@ -2,6 +2,7 @@ package workspace
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -221,6 +222,40 @@ func TestCheckRepo(t *testing.T) {
 			}
 			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 				t.Fatalf("CheckRepo() = %v, want an error containing %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestWorkspace_ValidateCopy(t *testing.T) {
+	api := newRepo(t, "api")
+	tests := []struct {
+		entry string
+		ok    bool
+	}{
+		{".env", true},
+		{"./sub/.env", true},
+		{"config/", true},
+		{"a/../b", true},
+		{"", false},
+		{".", false},
+		{"/etc/passwd", false},
+		{"..", false},
+		{"../other/.env", false},
+		{"a/../../x", false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.entry, func(t *testing.T) {
+			w := Workspace{Name: "shop", Repos: []Repo{{Path: api, Copy: []string{tt.entry}}}}
+			err := w.Validate(context.Background())
+			if tt.ok {
+				if err != nil {
+					t.Fatalf("Validate() = %v, want nil", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), api) || !strings.Contains(err.Error(), fmt.Sprintf("%q", tt.entry)) {
+				t.Errorf("Validate() = %v, want an error naming %s and %q", err, api, tt.entry)
 			}
 		})
 	}

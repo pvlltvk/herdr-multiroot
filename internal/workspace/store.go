@@ -80,6 +80,9 @@ func (s *Store) load(name string) (Workspace, error) {
 	if len(w.Repos) == 0 {
 		return Workspace{}, fmt.Errorf("%s: no repos", s.path(name))
 	}
+	if err := w.checkSyntax(); err != nil {
+		return Workspace{}, fmt.Errorf("%s: %w", s.path(name), err)
+	}
 	return w, nil
 }
 

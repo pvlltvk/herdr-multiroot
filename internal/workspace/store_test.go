@@ -261,3 +261,21 @@ func TestStore_List_MissingDir(t *testing.T) {
 		t.Errorf("List() = %+v, want empty", got)
 	}
 }
+
+func TestStore_RejectsBadCopyOnLoad(t *testing.T) {
+	dir := storeDir(t)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	body := "name = \"shop\"\n[[repos]]\npath = \"/src/api\"\ncopy = [\"../secrets\"]\n"
+	if err := os.WriteFile(filepath.Join(dir, "shop.toml"), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(dir)
+	if _, err := s.Get("shop"); err == nil || !strings.Contains(err.Error(), "../secrets") {
+		t.Errorf("Get() = %v, want an error naming ../secrets", err)
+	}
+	if _, err := s.List(); err == nil || !strings.Contains(err.Error(), "../secrets") {
+		t.Errorf("List() = %v, want an error naming ../secrets", err)
+	}
+}

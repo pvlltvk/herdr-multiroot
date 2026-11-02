@@ -88,16 +88,8 @@ func (w Workspace) Validate(ctx context.Context) error {
 	if len(w.Repos) == 0 {
 		return fmt.Errorf("workspace %q has no repos", w.Name)
 	}
-	seen := map[string]string{}
-	for _, r := range w.Repos {
-		if err := checkRepoSyntax(r); err != nil {
-			return err
-		}
-		name := r.DirName()
-		if prev, ok := seen[name]; ok {
-			return fmt.Errorf("repo name %q is used by both %s and %s; set a different name for one of them", name, prev, r.Path)
-		}
-		seen[name] = r.Path
+	if err := w.checkSyntax(); err != nil {
+		return err
 	}
 	for _, r := range w.Repos {
 		if err := checkRepoDir(ctx, r); err != nil {
@@ -117,6 +109,23 @@ func CheckRepo(ctx context.Context, r Repo) error {
 	return checkRepoDir(ctx, r)
 }
 
+// checkSyntax checks the repos without touching the filesystem: paths,
+// names, copy entries, and that no two repos share a name.
+func (w Workspace) checkSyntax() error {
+	seen := map[string]string{}
+	for _, r := range w.Repos {
+		if err := checkRepoSyntax(r); err != nil {
+			return err
+		}
+		name := r.DirName()
+		if prev, ok := seen[name]; ok {
+			return fmt.Errorf("repo name %q is used by both %s and %s; set a different name for one of them", name, prev, r.Path)
+		}
+		seen[name] = r.Path
+	}
+	return nil
+}
+
 func checkRepoSyntax(r Repo) error {
 	if !filepath.IsAbs(r.Path) && r.Path != "~" && !strings.HasPrefix(r.Path, "~/") {
 		return fmt.Errorf("repo path %q must be absolute or start with ~/", r.Path)
@@ -125,7 +134,29 @@ func checkRepoSyntax(r Repo) error {
 	if name == "" || name == "." || name == ".." || strings.Contains(name, "/") {
 		return fmt.Errorf("invalid repo name %q for %s", name, r.Path)
 	}
+	for _, c := range r.Copy {
+		if reason := badCopyEntry(c); reason != "" {
+			return fmt.Errorf("repo %s: copy entry %q %s", r.Path, c, reason)
+		}
+	}
 	return nil
+}
+
+// badCopyEntry says why a copy entry cannot be copied from the repo into its
+// worktree, or returns "".
+func badCopyEntry(c string) string {
+	clean := filepath.Clean(c)
+	switch {
+	case c == "":
+		return "is empty"
+	case filepath.IsAbs(c):
+		return "must be relative to the repo"
+	case clean == ".":
+		return "must name a file or directory inside the repo"
+	case clean == ".." || strings.HasPrefix(clean, "../"):
+		return "points outside the repo"
+	}
+	return ""
 }
 
 func checkRepoDir(ctx context.Context, r Repo) error {
