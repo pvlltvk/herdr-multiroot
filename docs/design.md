@@ -141,7 +141,7 @@ Whenever the UI opens and on every refresh: load `herdr workspace list`, `herdr 
 - Stored workspace id missing → workspace is not open.
 - Stored tab id missing → task is `closed`.
 - Tab present, no agent in its pane → task is `stopped`.
-- Tab present with an agent → status = the tab's `agent_status`.
+- Tab present with an agent in its root pane → status = that agent's status, or the tab's rolled-up `agent_status` when it is more urgent (an agent in a split pane is blocked or working). `finish` closes the whole tab, so it refuses on either without `--force`.
 - herdr workspaces or tabs not created by herdr-multiroot are ignored.
 
 ## Agent statuses

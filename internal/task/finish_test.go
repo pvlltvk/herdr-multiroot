@@ -172,6 +172,21 @@ func TestFinish_ClosesTabAndRemovesTask_WhenAgentIsNotBusy(t *testing.T) {
 	}
 }
 
+func TestFinish_RefusesWithoutForce_WhenAnotherPaneInTheTabIsBusy(t *testing.T) {
+	f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), []statusAgent{{pane: "w1:p2", status: "idle"}})
+	f.handlers["tab list"] = replyWith(listJSON(t, "tabs", []map[string]any{{"tab_id": "w1:t2", "workspace_id": "w1", "agent_status": "working"}}))
+	m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
+	before := loadState(t, store)
+
+	err := m.Finish(context.Background(), "shop", "fix-auth", false)
+
+	if !errors.Is(err, ErrAgentBusy) {
+		t.Fatalf("err = %v, want ErrAgentBusy", err)
+	}
+	assertNoTabClose(t, f)
+	assertStateUnchanged(t, store, before)
+}
+
 func TestFinish_RemovesTaskWithoutClosingTab_WhenTaskIsClosed(t *testing.T) {
 	tests := []struct {
 		name       string

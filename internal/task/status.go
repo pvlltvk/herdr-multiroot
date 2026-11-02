@@ -62,14 +62,14 @@ func (m *Manager) liveStatuses(ctx context.Context, tasks []Task) ([]TaskStatus,
 			wanted = append(wanted, id)
 		}
 	}
-	tabs := map[string]bool{}
+	tabs := map[string]herdr.Tab{}
 	for _, id := range wanted {
 		list, err := m.Herdr.ListTabs(ctx, id)
 		if err != nil {
 			return nil, err
 		}
 		for _, tab := range list {
-			tabs[tab.ID] = true
+			tabs[tab.ID] = tab
 		}
 	}
 
@@ -85,15 +85,25 @@ func (m *Manager) liveStatuses(ctx context.Context, tasks []Task) ([]TaskStatus,
 	out := make([]TaskStatus, 0, len(tasks))
 	for _, t := range tasks {
 		status := StatusClosed
-		if h := t.Herdr; live(t) && tabs[h.TabID] {
+		h := t.Herdr
+		if tab, ok := tabs[h.TabID]; ok && live(t) {
 			status = StatusStopped
 			if s, ok := agentStatus[h.PaneID]; ok {
-				status = s
+				status = moreUrgent(s, tab.AgentStatus)
 			}
 		}
 		out = append(out, TaskStatus{Task: t, Status: status})
 	}
 	return out, nil
+}
+
+// moreUrgent returns the pane agent's status unless the tab's rolled-up
+// status, which also covers agents in split panes, needs more attention.
+func moreUrgent(pane, tab string) string {
+	if statusRank(tab) < statusRank(pane) {
+		return tab
+	}
+	return pane
 }
 
 // statusRank orders statuses by how much attention they need. Unrecognised

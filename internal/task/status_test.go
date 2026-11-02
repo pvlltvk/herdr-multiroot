@@ -206,6 +206,38 @@ func TestStatus_ShowsClosed_WhenWorkspaceIDIsReusedByAnotherWorkspace(t *testing
 	f.assertCalls(t, []string{"workspace", "list"}, []string{"agent", "list"})
 }
 
+func TestStatus_TakesMoreUrgentOfPaneAndTabStatus(t *testing.T) {
+	tests := []struct {
+		pane, tab, want string
+	}{
+		{"idle", "blocked", "blocked"},
+		{"idle", "working", "working"},
+		{"working", "idle", "working"},
+		{"idle", "unknown", "idle"},
+		{"blocked", "", "blocked"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.pane+"/"+tc.tab, func(t *testing.T) {
+			tabs := listJSON(t, "tabs", []map[string]any{{"tab_id": "w1:t2", "workspace_id": "w1", "agent_status": tc.tab}})
+			f := newStatusHerdr(
+				workspaceListJSON(t, "w1=shop"),
+				agentListJSON(t, statusAgent{"w1:p2", tc.pane}),
+				map[string][]byte{"w1": tabs},
+			)
+			m, store := newOpenManager(t, f, shopWorkspace())
+			seedTasks(t, store, statusTask("shop", "a", "w1", "w1:t2", "w1:p2"))
+
+			got, err := m.Status(context.Background())
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(got) != 1 || got[0].Status != tc.want {
+				t.Fatalf("statuses = %v, want %s", statusesOf(got), tc.want)
+			}
+		})
+	}
+}
+
 func TestStatus_KeepsTaskFields(t *testing.T) {
 	f := newStatusHerdr(
 		workspaceListJSON(t, "w1=shop"),
