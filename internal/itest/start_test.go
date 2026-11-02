@@ -118,8 +118,8 @@ path = %q
 		t.Error("duplicate task name should fail")
 	}
 	_, stderr, err = e.multiroot("start", "shop", "t3", "--isolate")
-	if err == nil || !strings.Contains(stderr, "not supported yet") {
-		t.Errorf("--isolate: err = %v, stderr = %q; want a 'not supported yet' failure", err, stderr)
+	if err == nil || !strings.Contains(stderr, "has no commits") {
+		t.Errorf("--isolate on repos without commits: err = %v, stderr = %q; want a 'has no commits' failure", err, stderr)
 	}
 	tabs = e.tabsByLabel(wsID)
 	if len(tabs["t1"]) != 1 || len(tabs["t3"]) != 0 || len(e.state().Tasks) != 2 {

@@ -27,6 +27,8 @@ type Manager struct {
 	Herdr      *herdr.Client
 	Now        func() time.Time           // nil means time.Now
 	Adapters   map[string]adapter.Adapter // nil means adapter.Builtin()
+	// WorktreeRoot holds isolated tasks' worktrees as <workspace>/<task>/<repo>.
+	WorktreeRoot string
 }
 
 // Open makes sure the herdr workspace for name exists and focuses it. It

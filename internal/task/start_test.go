@@ -85,22 +85,6 @@ func TestStart_RejectsInvalidTaskName(t *testing.T) {
 	assertStateUnchanged(t, store, before)
 }
 
-func TestStart_ReturnsErrIsolationUnsupported_WhenIsolate(t *testing.T) {
-	f := &fakeHerdr{handlers: startHandlers(t)}
-	m, store := newStartManager(t, f, startWorkspace(), newFakeAdapter("claude"))
-	before := loadState(t, store)
-
-	_, err := m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: true})
-	if !errors.Is(err, ErrIsolationUnsupported) {
-		t.Fatalf("err = %v, want ErrIsolationUnsupported", err)
-	}
-	if !strings.Contains(ErrIsolationUnsupported.Error(), "not supported yet") {
-		t.Fatalf("message = %q, want it to contain %q", ErrIsolationUnsupported, "not supported yet")
-	}
-	f.assertCalls(t)
-	assertStateUnchanged(t, store, before)
-}
-
 func TestStart_RejectsUnknownAgent(t *testing.T) {
 	f := &fakeHerdr{handlers: startHandlers(t)}
 	m, store := newStartManager(t, f, startWorkspace(), newFakeAdapter("claude"))

@@ -10,7 +10,7 @@ import (
 
 func newStartCmd() *cobra.Command {
 	var o task.StartOpts
-	var noFocus bool
+	var noFocus, isolate bool
 	cmd := &cobra.Command{
 		Use:   "start <workspace> <task>",
 		Short: "Start a task: open a tab and run the agent in it",
@@ -25,6 +25,9 @@ func newStartCmd() *cobra.Command {
 				return err
 			}
 			o.Workspace, o.Task, o.Focus = args[0], args[1], !noFocus
+			if isolate {
+				o.Isolate = &isolate
+			}
 			res, err := m.Start(cmd.Context(), o)
 			if err != nil {
 				return err
@@ -39,7 +42,7 @@ func newStartCmd() *cobra.Command {
 		},
 	}
 	cmd.Flags().StringVar(&o.Agent, "agent", "", "agent to run (default: the workspace default, then claude)")
-	cmd.Flags().BoolVar(&o.Isolate, "isolate", false, "give the task its own worktrees (not supported yet)")
+	cmd.Flags().BoolVar(&isolate, "isolate", false, "give the task its own worktree in every repo")
 	cmd.Flags().BoolVar(&noFocus, "no-focus", false, "do not focus the new tab")
 	return cmd
 }

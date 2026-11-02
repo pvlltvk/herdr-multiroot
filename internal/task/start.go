@@ -16,15 +16,13 @@ import (
 
 const defaultAgent = "claude"
 
-// ErrIsolationUnsupported is returned when a task asks for its own worktrees.
-var ErrIsolationUnsupported = errors.New("isolated tasks are not supported yet")
-
 // StartOpts selects the task to start.
 type StartOpts struct {
 	Workspace string
 	Task      string
 	Agent     string // empty means the workspace default, then claude
-	Isolate   bool
+	Isolate   *bool  // nil means the workspace's isolate setting
+	Base      string // isolated tasks only; empty means each repo's HEAD
 	Focus     bool
 }
 
@@ -34,25 +32,35 @@ type StartResult struct {
 	Warnings []string
 }
 
-// Start opens a tab in the workspace and runs the agent in it on the shared
-// checkouts. Everything that can be checked without herdr is checked first.
+// Start opens a tab in the workspace and runs the agent in it, on the shared
+// checkouts or, for an isolated task, in a new worktree per repo. Everything
+// that can be checked without changing anything is checked first, and a
+// failure removes what the start created.
 func (m *Manager) Start(ctx context.Context, o StartOpts) (StartResult, error) {
 	if err := workspace.ValidName(o.Task); err != nil {
 		return StartResult{}, fmt.Errorf("task: %w", err)
 	}
-	if o.Isolate {
-		return StartResult{}, ErrIsolationUnsupported
-	}
-
 	unlock, err := m.Store.Lock()
 	if err != nil {
 		return StartResult{}, err
 	}
 	defer func() { _ = unlock() }()
+	// The lock does not watch ctx; a start that waited past its deadline
+	// must not go on to create anything.
+	if err := ctx.Err(); err != nil {
+		return StartResult{}, err
+	}
 
 	w, err := m.Workspaces.Get(o.Workspace)
 	if err != nil {
 		return StartResult{}, err
+	}
+	isolate := w.Isolate
+	if o.Isolate != nil {
+		isolate = *o.Isolate
+	}
+	if o.Base != "" && !isolate {
+		return StartResult{}, fmt.Errorf("base %q needs an isolated task", o.Base)
 	}
 	agent := cmp.Or(o.Agent, w.DefaultAgent, defaultAgent)
 	adapters := m.Adapters
@@ -87,6 +95,16 @@ func (m *Manager) Start(ctx context.Context, o StartOpts) (StartResult, error) {
 		}
 	}
 
+	var wts []worktree
+	if isolate {
+		if wts, err = m.planWorktrees(ctx, w, o.Task, o.Base); err != nil {
+			return StartResult{}, err
+		}
+		for i, wt := range wts {
+			dirs[i] = wt.path
+		}
+	}
+
 	id := NewID()
 	launch, err := a.Start(adapter.Spec{TaskID: id, Dirs: dirs, Notes: notes})
 	if err != nil {
@@ -95,13 +113,27 @@ func (m *Manager) Start(ctx context.Context, o StartOpts) (StartResult, error) {
 	env := append([]string{"MULTIROOT_TASK_ID=" + id}, envList(w.Env)...)
 	env = append(env, launch.Env...)
 
+	if isolate {
+		if err := m.createWorktrees(ctx, wts, w.Name, o.Task); err != nil {
+			return StartResult{}, err
+		}
+	}
+	// fail undoes the worktrees once they exist; the tab is closed by
+	// closeAfter.
+	fail := func(err error) error {
+		if isolate {
+			err = errors.Join(err, m.removeCreated(ctx, wts, w.Name, o.Task))
+		}
+		return err
+	}
+
 	wsID, err := m.ensureWorkspace(ctx, w, false)
 	if err != nil {
-		return StartResult{}, err
+		return StartResult{}, fail(err)
 	}
 	tab, err := m.Herdr.CreateTab(ctx, wsID, herdr.CreateOpts{Cwd: dirs[0], Label: o.Task, Env: env})
 	if err != nil {
-		return StartResult{}, err
+		return StartResult{}, fail(err)
 	}
 
 	now := m.now()
@@ -110,20 +142,28 @@ func (m *Manager) Start(ctx context.Context, o StartOpts) (StartResult, error) {
 		Workspace: w.Name,
 		Name:      o.Task,
 		Agent:     agent,
+		Isolated:  isolate,
 		Dirs:      dirs,
 		Herdr:     HerdrRef{WorkspaceID: wsID, TabID: tab.Tab.ID, PaneID: tab.RootPane.ID},
 		CreatedAt: now,
 		UpdatedAt: now,
 	}
+	if isolate {
+		t.Branch = taskBranch(w.Name, o.Task)
+		t.Base = make(map[string]string, len(wts))
+		for _, wt := range wts {
+			t.Base[wt.name] = wt.base
+		}
+	}
 	if err := m.Herdr.RunInPane(ctx, t.Herdr.PaneID, adapter.ShellJoin(launch.Argv)); err != nil {
-		return StartResult{}, m.closeAfter(ctx, t.Herdr.TabID, err)
+		return StartResult{}, fail(m.closeAfter(ctx, t.Herdr.TabID, err))
 	}
 	err = m.Store.Update(func(st *State) error {
 		st.Tasks = append(st.Tasks, t)
 		return nil
 	})
 	if err != nil {
-		return StartResult{}, m.closeAfter(ctx, t.Herdr.TabID, err)
+		return StartResult{}, fail(m.closeAfter(ctx, t.Herdr.TabID, err))
 	}
 
 	res := StartResult{Task: t}
