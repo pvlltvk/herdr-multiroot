@@ -365,6 +365,37 @@ func TestStart_ClosesTab_WhenPaneRunFails(t *testing.T) {
 	assertStateUnchanged(t, store, before)
 }
 
+func TestStart_ClosesTab_WhenContextEndsDuringPaneRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := &fakeHerdr{handlers: startHandlers(t)}
+	f.handlers["pane run"] = func([]string) ([]byte, error) {
+		cancel()
+		return nil, context.Canceled
+	}
+	m, store := newStartManager(t, f, startWorkspace(), newFakeAdapter("claude"))
+	err := store.Update(func(st *State) error {
+		st.Workspaces["shop"] = WorkspaceState{HerdrWorkspaceID: "w1"}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := loadState(t, store)
+
+	_, err = m.Start(ctx, StartOpts{Workspace: "shop", Task: "t1"})
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if strings.Contains(err.Error(), "close new tab") {
+		t.Fatalf("err = %v, want the new tab closed despite the cancelled context", err)
+	}
+	if last := f.calls[len(f.calls)-1]; !reflect.DeepEqual(last, []string{"tab", "close", "w1:t2"}) {
+		t.Fatalf("last herdr call = %q, want tab close w1:t2", last)
+	}
+	assertStateUnchanged(t, store, before)
+}
+
 func TestStart_WarnsAboutSharedCheckouts_WhenWorkspaceHasOtherTask(t *testing.T) {
 	f := &fakeHerdr{handlers: startHandlers(t)}
 	m, store := newStartManager(t, f, startWorkspace(), newFakeAdapter("claude"))

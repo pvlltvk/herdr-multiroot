@@ -144,9 +144,11 @@ func (m *Manager) Start(ctx context.Context, o StartOpts) (StartResult, error) {
 }
 
 // closeAfter closes a tab created by a failed start and returns err, joined
-// with the close failure if there was one.
+// with the close failure if there was one. The close runs even when ctx has
+// ended (the failure may be its deadline); the client's per-call timeout
+// still bounds it.
 func (m *Manager) closeAfter(ctx context.Context, tabID string, err error) error {
-	if closeErr := m.Herdr.CloseTab(ctx, tabID); closeErr != nil {
+	if closeErr := m.Herdr.CloseTab(context.WithoutCancel(ctx), tabID); closeErr != nil {
 		return errors.Join(err, fmt.Errorf("close new tab: %w", closeErr))
 	}
 	return err

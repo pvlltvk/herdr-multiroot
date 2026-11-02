@@ -19,8 +19,12 @@ type fakeHerdr struct {
 	handlers map[string]herdrHandler
 }
 
-func (f *fakeHerdr) Run(_ context.Context, args ...string) ([]byte, error) {
+// Run refuses to run once ctx is done, as exec.CommandContext does.
+func (f *fakeHerdr) Run(ctx context.Context, args ...string) ([]byte, error) {
 	f.calls = append(f.calls, args)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(args) < 2 {
 		return nil, fmt.Errorf("fake herdr: unexpected args %q", args)
 	}

@@ -81,7 +81,7 @@ func (m *Manager) createWorkspace(ctx context.Context, w workspace.Workspace, fo
 	}
 	id := created.Workspace.ID
 	if err := m.Herdr.RenameTab(ctx, created.Tab.ID, homeTabLabel); err != nil {
-		if closeErr := m.Herdr.CloseWorkspace(ctx, id); closeErr != nil {
+		if closeErr := m.Herdr.CloseWorkspace(context.WithoutCancel(ctx), id); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("close new workspace: %w", closeErr))
 		}
 		return "", err

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
@@ -242,6 +243,33 @@ func TestOpen_ClosesNewWorkspace_WhenTabRenameFails(t *testing.T) {
 		[]string{"workspace", "close", "w1"},
 	)
 	assertStateUnchanged(t, store, before)
+	if _, statErr := os.Stat(stateFile(store.dir)); statErr == nil {
+		t.Fatal("state.json was written")
+	}
+}
+
+func TestOpen_ClosesNewWorkspace_WhenContextEndsDuringTabRename(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	f.handlers["tab rename"] = func([]string) ([]byte, error) {
+		cancel()
+		return nil, context.Canceled
+	}
+	m, store := newOpenManager(t, f, shopWorkspace())
+
+	_, err := m.Open(ctx, "shop")
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("err = %v, want context.Canceled", err)
+	}
+	if strings.Contains(err.Error(), "close new workspace") {
+		t.Fatalf("err = %v, want the new workspace closed despite the cancelled context", err)
+	}
+	f.assertCalls(t,
+		[]string{"workspace", "create", "--cwd", "/src/shop", "--label", "shop"},
+		[]string{"tab", "rename", "w1:t1", "home"},
+		[]string{"workspace", "close", "w1"},
+	)
 	if _, statErr := os.Stat(stateFile(store.dir)); statErr == nil {
 		t.Fatal("state.json was written")
 	}
