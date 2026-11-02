@@ -188,6 +188,24 @@ func TestStore_Get_NotFound(t *testing.T) {
 	}
 }
 
+func TestStore_RejectsFileWithoutRepos(t *testing.T) {
+	dir := storeDir(t)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "shop.toml")
+	if err := os.WriteFile(file, []byte("name = \"shop\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := NewStore(dir)
+	if _, err := s.Get("shop"); err == nil || !strings.Contains(err.Error(), file) {
+		t.Errorf("Get() = %v, want an error naming %s", err, file)
+	}
+	if _, err := s.List(); err == nil || !strings.Contains(err.Error(), file) {
+		t.Errorf("List() = %v, want an error naming %s", err, file)
+	}
+}
+
 func TestStore_Remove(t *testing.T) {
 	repo := newRepo(t, "api")
 	dir := storeDir(t)

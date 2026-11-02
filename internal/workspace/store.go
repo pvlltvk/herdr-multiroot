@@ -77,6 +77,9 @@ func (s *Store) load(name string) (Workspace, error) {
 	if w.Name == "" {
 		w.Name = name
 	}
+	if len(w.Repos) == 0 {
+		return Workspace{}, fmt.Errorf("%s: no repos", s.path(name))
+	}
 	return w, nil
 }
 
