@@ -33,6 +33,7 @@ if [ -n "$FAKE_CLAUDE_OUT" ]; then
   {
     echo "cwd=$(pwd)"
     for a in "$@"; do echo "arg=$a"; done
+    ls -A | sed 's/^/file=/'
     env | sed 's/^/env=/'
   } > "$FAKE_CLAUDE_OUT.tmp" && mv "$FAKE_CLAUDE_OUT.tmp" "$FAKE_CLAUDE_OUT"
 fi
