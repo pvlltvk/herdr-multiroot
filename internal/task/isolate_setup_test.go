@@ -51,6 +51,27 @@ func TestStartIsolated_SetupRunsInPaneBeforeAgent(t *testing.T) {
 	}
 }
 
+func TestStartIsolated_SetupRunsWithoutPager(t *testing.T) {
+	ws := isolateWorkspace(false, initRepo(t, "api"))
+	ws.Repos[0].Setup = []string{`echo "setup: $PAGER $GIT_PAGER"`}
+	e := newIsolateEnv(t, ws)
+	e.ad.launch = adapter.Launch{Argv: []string{"printenv", "PAGER"}}
+
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	run := exec.Command("sh", "-c", paneCommand(t, e.herdr))
+	run.Dir = e.worktree("t1", ws.Repos[0])
+	run.Env = append(os.Environ(), "PAGER=less", "GIT_PAGER=less")
+	out, err := run.Output()
+	if err != nil {
+		t.Fatalf("running the pane command: %v", err)
+	}
+	if got, want := string(out), "setup: cat cat\nless\n"; got != want {
+		t.Errorf("output = %q, want %q: setup must not page, the agent keeps the user's pager", got, want)
+	}
+}
+
 func TestStartIsolated_SetupFailureStopsAgent(t *testing.T) {
 	api := initRepo(t, "api")
 	ws := isolateWorkspace(false, api)

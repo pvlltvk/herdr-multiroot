@@ -219,7 +219,8 @@ func copyFile(src, dst string, perm fs.FileMode) (err error) {
 
 // launchCommand is what the task's pane runs: the repos' setup commands, each
 // in its worktree, then the agent if they all succeed. Setup runs in sh so
-// it behaves the same whatever the user's shell is.
+// it behaves the same whatever the user's shell is, and without a pager:
+// the pane is a terminal, so git would page and wait for a key.
 func launchCommand(wts []worktree, agent []string) string {
 	var script []string
 	for _, wt := range wts {
@@ -232,7 +233,7 @@ func launchCommand(wts []worktree, agent []string) string {
 	if len(script) == 0 {
 		return adapter.ShellJoin(agent)
 	}
-	setup := "set -ex; " + strings.Join(script, "; ")
+	setup := "export PAGER=cat GIT_PAGER=cat; set -ex; " + strings.Join(script, "; ")
 	return adapter.ShellJoin([]string{"sh", "-c", setup}) + " && " + adapter.ShellJoin(agent)
 }
 
