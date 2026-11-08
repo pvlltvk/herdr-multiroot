@@ -2,13 +2,21 @@ package task
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode/utf8"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/gitx"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
+
+// sidebarSource is the source multiroot reports herdr metadata under.
+const sidebarSource = "multiroot"
 
 // tokenLimit is the most characters herdr keeps of a token value.
 const tokenLimit = 80
@@ -34,6 +42,89 @@ type repoWork struct {
 	gone    bool
 	commits int
 	dirty   bool
+}
+
+// RefreshSidebar reports the $repos token of each multiroot workspace open
+// in herdr and the $task token of its isolated tasks whose pane is open; with
+// herdrWorkspaceID set, only that workspace's. It changes neither git nor the
+// state, so it reads without the ops lock. A failure for one workspace or
+// task does not stop the others.
+func (m *Manager) RefreshSidebar(ctx context.Context, herdrWorkspaceID string) error {
+	seq := m.now().UnixMilli()
+	st, err := m.Store.Load()
+	if err != nil {
+		return err
+	}
+	listed, err := m.Herdr.ListWorkspaces(ctx)
+	if err != nil {
+		return err
+	}
+	var panes []herdr.Pane
+	panesRead := false
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(st.Workspaces)) {
+		id := st.Workspaces[name].HerdrWorkspaceID
+		if herdrWorkspaceID != "" && id != herdrWorkspaceID {
+			continue
+		}
+		if !slices.ContainsFunc(listed, func(l herdr.Workspace) bool { return ownedBy(l, name, id) }) {
+			continue
+		}
+		w, err := m.Workspaces.Get(name)
+		if errors.Is(err, workspace.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			errs = append(errs, fmt.Errorf("workspace %s: %w", name, err))
+			continue
+		}
+		heads := make([]repoHead, 0, len(w.Repos))
+		for _, r := range w.Repos {
+			heads = append(heads, readRepoHead(ctx, r))
+		}
+		if err := m.Herdr.ReportWorkspaceToken(ctx, id, sidebarSource, seq, "repos", reposToken(heads)); err != nil {
+			errs = append(errs, fmt.Errorf("workspace %s: %w", name, err))
+		}
+		for _, t := range st.Tasks {
+			if t.Workspace != name || !t.Isolated {
+				continue
+			}
+			if !panesRead {
+				if panes, err = m.Herdr.ListPanes(ctx); err != nil {
+					errs = append(errs, err)
+					break
+				}
+				panesRead = true
+			}
+			open := func(p herdr.Pane) bool {
+				return p.ID == t.Herdr.PaneID && p.TabID == t.Herdr.TabID && p.WorkspaceID == id
+			}
+			if !slices.ContainsFunc(panes, open) {
+				continue
+			}
+			if err := m.reportTaskWork(ctx, t, seq); err != nil {
+				errs = append(errs, fmt.Errorf("task %s/%s: %w", t.Workspace, t.Name, err))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (m *Manager) reportTaskWork(ctx context.Context, t Task, seq int64) error {
+	wts, _, err := m.inspectWorktrees(ctx, t)
+	if err != nil {
+		return err
+	}
+	work := make([]repoWork, 0, len(wts))
+	for _, wt := range wts {
+		work = append(work, repoWork{
+			name:    wt.name,
+			gone:    !wt.exists,
+			commits: wt.commits,
+			dirty:   len(wt.changed) > 0 || wt.loose > 0,
+		})
+	}
+	return m.Herdr.ReportPaneToken(ctx, t.Herdr.PaneID, sidebarSource, seq, "task", taskToken(work))
 }
 
 func readRepoHead(ctx context.Context, r workspace.Repo) repoHead {

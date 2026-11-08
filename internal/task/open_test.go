@@ -16,7 +16,7 @@ import (
 
 type mapWorkspaces map[string]workspace.Workspace
 
-var errWorkspaceMissing = errors.New("workspace not found")
+var errWorkspaceMissing = workspace.ErrNotFound
 
 func (m mapWorkspaces) Get(name string) (workspace.Workspace, error) {
 	w, ok := m[name]
