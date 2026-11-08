@@ -200,6 +200,128 @@ func TestFinishIsolated_CleanTreatsUnchangedCopiedFilesAsClean(t *testing.T) {
 	assertTaskGone(t, e)
 }
 
+func TestFinishIsolated_CleanKeepsBranchWithCommitsWhenATagHasItsName(t *testing.T) {
+	e := twoRepoEnv(t)
+	api := e.ws.Repos[0]
+	runGit(t, api.Path, "tag", "multiroot/shop/"+finishTaskName, "HEAD")
+	commitN(t, e.wt(0), 1)
+
+	res, err := e.finish(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertNote(t, res, keptNote("api", 1))
+	assertCleanedUp(t, e, api, true)
+}
+
+func TestFinishIsolated_CleanKeepsBranchWhoseBaseNoLongerResolves(t *testing.T) {
+	e := twoRepoEnv(t)
+	err := e.store.Update(func(st *State) error {
+		st.Find("shop", finishTaskName).Base["api"] = strings.Repeat("0", 40)
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := e.finish(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertNote(t, res, "kept branch multiroot/shop/"+finishTaskName+" in api (its base is unknown)")
+	assertCleanedUp(t, e, e.ws.Repos[0], true)
+	assertCleanedUp(t, e, e.ws.Repos[1], false)
+	assertTaskGone(t, e)
+}
+
+func TestFinishIsolated_BranchThatMovesAfterInspectionIsKept(t *testing.T) {
+	e := twoRepoEnv(t)
+	task := *loadState(t, e.store).Find("shop", finishTaskName)
+	wts, _, err := e.m.inspectWorktrees(context.Background(), task)
+	if err != nil {
+		t.Fatal(err)
+	}
+	commitN(t, e.wt(0), 1)
+	moved := headSHA(t, e.wt(0))
+
+	_, err = e.m.removeWorktrees(context.Background(), task, wts)
+
+	if err == nil || !strings.Contains(err.Error(), "api") {
+		t.Fatalf("err = %v, want an error naming api", err)
+	}
+	if got := runGit(t, e.ws.Repos[0].Path, "rev-parse", "multiroot/shop/"+finishTaskName); got != moved {
+		t.Errorf("branch = %s, want it kept at %s", got, moved)
+	}
+	assertCleanedUp(t, e, e.ws.Repos[1], false)
+}
+
+func TestFinishIsolated_CleanRemovesWorktreesOfReposWithoutAMainCheckout(t *testing.T) {
+	tests := []struct {
+		name string
+		repo func(t *testing.T) string
+	}{
+		{"worktree of a bare repo", func(t *testing.T) string {
+			src := initRepo(t, "src")
+			bare := filepath.Join(t.TempDir(), "api.git")
+			runGit(t, src, "clone", "-q", "--bare", src, bare)
+			checkout := filepath.Join(t.TempDir(), "api")
+			runGit(t, bare, "worktree", "add", "--quiet", checkout, "main")
+			return checkout
+		}},
+		{"separate git dir", func(t *testing.T) string {
+			checkout := filepath.Join(t.TempDir(), "api")
+			if err := os.MkdirAll(checkout, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			runGit(t, checkout, "init", "-q", "-b", "main", "--separate-git-dir", filepath.Join(t.TempDir(), "api.git"))
+			commitFile(t, checkout, "README.md", "api\n")
+			return checkout
+		}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			checkout := tc.repo(t)
+			writeFile(t, filepath.Join(checkout, ".env"), "SECRET=1\n")
+			ws := isolateWorkspace(false, checkout)
+			ws.Repos[0].Copy = []string{".env"}
+			e := newFinishEnv(t, ws)
+
+			if _, err := e.finish(false); err != nil {
+				t.Fatal(err)
+			}
+
+			assertGone(t, e.wt(0))
+			assertBranch(t, checkout, false)
+			if out := runGit(t, checkout, "worktree", "list", "--porcelain"); strings.Contains(out, e.wt(0)) {
+				t.Errorf("worktrees = %q, want the task's worktree gone", out)
+			}
+			assertTaskDirGone(t, e)
+			assertTaskGone(t, e)
+		})
+	}
+}
+
+func TestFinishIsolated_CleanComparesCopiesWithTheConfiguredCheckout(t *testing.T) {
+	main := initRepo(t, "main")
+	writeFile(t, filepath.Join(main, ".env"), "MAIN=1\n")
+	checkout := filepath.Join(t.TempDir(), "api")
+	runGit(t, main, "worktree", "add", "--quiet", "-b", "dev", checkout)
+	writeFile(t, filepath.Join(checkout, ".env"), "LINKED=1\n")
+	ws := isolateWorkspace(false, checkout)
+	ws.Repos[0].Copy = []string{".env"}
+	e := newFinishEnv(t, ws)
+
+	if _, err := e.finish(false); err != nil {
+		t.Fatal(err)
+	}
+
+	assertGone(t, e.wt(0))
+	assertBranch(t, checkout, false)
+	assertTaskGone(t, e)
+}
+
 func TestFinishIsolated_DirtyRefusesAndChangesNothing(t *testing.T) {
 	const oddName = `new "q" 'x' file.txt`
 	tests := []struct {

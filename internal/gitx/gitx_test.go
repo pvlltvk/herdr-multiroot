@@ -143,8 +143,8 @@ func TestWorktreeLifecycle(t *testing.T) {
 	if ok, err := BranchExists(ctx, repo, "mr/t1"); err != nil || !ok {
 		t.Errorf("BranchExists after add = %v, %v", ok, err)
 	}
-	if got, err := MainRepo(ctx, wt); err != nil || got != realPath(t, repo) {
-		t.Errorf("MainRepo = %q, %v; want %s", got, err, repo)
+	if got, err := CommonDir(ctx, wt); err != nil || got != filepath.Join(realPath(t, repo), ".git") {
+		t.Errorf("CommonDir = %q, %v; want %s/.git", got, err, repo)
 	}
 
 	if n, err := CountCommits(ctx, repo, base, "mr/t1"); err != nil || n != 0 {
@@ -155,6 +155,11 @@ func TestWorktreeLifecycle(t *testing.T) {
 	if n, err := CountCommits(ctx, repo, base, "mr/t1"); err != nil || n != 2 {
 		t.Errorf("CountCommits after two commits = %d, %v", n, err)
 	}
+	git(t, repo, "tag", "mr/t1", base)
+	if n, err := CountCommits(ctx, repo, base, "mr/t1"); err != nil || n != 2 {
+		t.Errorf("CountCommits with a tag of the branch's name at base = %d, %v; want 2", n, err)
+	}
+	git(t, repo, "tag", "-d", "mr/t1")
 
 	err := AddWorktree(ctx, repo, filepath.Join(t.TempDir(), "other"), "mr/t1", base)
 	if err == nil || !strings.Contains(err.Error(), "already exists") {

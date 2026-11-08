@@ -23,14 +23,16 @@ const maxListed = 10
 type taskWorktree struct {
 	name    string // the repo's DirName
 	path    string
-	repo    string // the source checkout; empty when it cannot be found
+	git     string // where git runs for the repo; empty when it cannot be found
 	exists  bool
 	changed []string // uncommitted files, unchanged copied files left out
+	tip     string   // the task branch's commit; empty when there is no branch
+	commits int      // the branch's commits beyond its base; -1 when the base is unknown
 }
 
-// inspectWorktrees finds each worktree's repo and uncommitted changes
-// without changing anything. It works from the task's state, so a repo
-// dropped from the workspace file is still found through its worktree.
+// inspectWorktrees finds each worktree's repo, uncommitted changes and
+// branch without changing anything. It works from the task's state, so a
+// repo dropped from the workspace file is still found through its worktree.
 func (m *Manager) inspectWorktrees(ctx context.Context, t Task) ([]taskWorktree, []string, error) {
 	repos := map[string]workspace.Repo{}
 	if w, err := m.Workspaces.Get(t.Workspace); err == nil {
@@ -47,36 +49,66 @@ func (m *Manager) inspectWorktrees(ctx context.Context, t Task) ([]taskWorktree,
 		switch {
 		case err == nil:
 			wt.exists = true
-			if wt.repo, err = gitx.MainRepo(ctx, dir); err != nil {
+			if wt.git, err = gitx.CommonDir(ctx, dir); err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", wt.name, err)
 			}
-			if wt.changed, err = changedFiles(ctx, wt, r.Copy); err != nil {
+			if wt.changed, err = changedFiles(ctx, wt, r); err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", wt.name, err)
 			}
 		case !errors.Is(err, fs.ErrNotExist):
 			return nil, nil, fmt.Errorf("%s: %w", wt.name, err)
 		case known:
-			if wt.repo, err = r.Dir(); err != nil {
+			if wt.git, err = r.Dir(); err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", wt.name, err)
 			}
 		default:
 			notes = append(notes, fmt.Sprintf("could not find the repo of %s; delete branch %s there by hand if it is not needed", wt.name, t.Branch))
+		}
+		if wt.git != "" {
+			if err := inspectBranch(ctx, t, &wt); err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", wt.name, err)
+			}
 		}
 		wts = append(wts, wt)
 	}
 	return wts, notes, nil
 }
 
+// inspectBranch records the task branch's commit and how many commits it
+// has beyond the task's base. A base that no longer resolves counts as
+// unknown, so the branch is kept rather than finish failing for good.
+func inspectBranch(ctx context.Context, t Task, wt *taskWorktree) error {
+	exists, err := gitx.BranchExists(ctx, wt.git, t.Branch)
+	if err != nil || !exists {
+		return err
+	}
+	if wt.tip, err = gitx.ResolveCommit(ctx, wt.git, "refs/heads/"+t.Branch); err != nil {
+		return err
+	}
+	base, ok := t.Base[wt.name]
+	if ok {
+		_, err := gitx.ResolveCommit(ctx, wt.git, base)
+		ok = err == nil
+	}
+	if !ok {
+		wt.commits = -1
+		return nil
+	}
+	wt.commits, err = gitx.CountCommits(ctx, wt.git, base, t.Branch)
+	return err
+}
+
 // changedFiles lists the worktree's uncommitted files. Files multiroot
-// copied in at start count only once they differ from the source checkout.
-func changedFiles(ctx context.Context, wt taskWorktree, copied []string) ([]string, error) {
+// copied in at start count only once they differ from the repo's checkout.
+func changedFiles(ctx context.Context, wt taskWorktree, r workspace.Repo) ([]string, error) {
 	changes, err := gitx.StatusChanges(ctx, wt.path)
 	if err != nil {
 		return nil, err
 	}
 	files := changes.Tracked
+	source, err := r.Dir()
 	for _, p := range changes.Untracked {
-		if underCopyEntry(p, copied) && sameFile(filepath.Join(wt.repo, p), filepath.Join(wt.path, p)) {
+		if err == nil && underCopyEntry(p, r.Copy) && sameFile(filepath.Join(source, p), filepath.Join(wt.path, p)) {
 			continue
 		}
 		files = append(files, p)
@@ -145,14 +177,14 @@ func (m *Manager) removeWorktrees(ctx context.Context, t Task, wts []taskWorktre
 	var notes []string
 	var errs []error
 	for _, wt := range wts {
-		if wt.repo == "" {
+		if wt.git == "" {
 			continue
 		}
 		var err error
 		if wt.exists {
-			err = gitx.RemoveWorktree(ctx, wt.repo, wt.path)
+			err = gitx.RemoveWorktree(ctx, wt.git, wt.path)
 		} else {
-			err = gitx.PruneWorktrees(ctx, wt.repo)
+			err = gitx.PruneWorktrees(ctx, wt.git)
 		}
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", wt.name, err))
@@ -170,29 +202,30 @@ func (m *Manager) removeWorktrees(ctx context.Context, t Task, wts []taskWorktre
 	return notes, errors.Join(errs...)
 }
 
-// settleBranch deletes the task branch in the worktree's repo when it has no
-// commits beyond the task's base there, and otherwise says it was kept.
+// settleBranch deletes the task branch when inspection found no commits
+// beyond the task's base, and otherwise says it was kept. A branch that
+// moved since inspection is left for finish to inspect again.
 func settleBranch(ctx context.Context, t Task, wt taskWorktree) (string, error) {
-	exists, err := gitx.BranchExists(ctx, wt.repo, t.Branch)
-	if err != nil || !exists {
-		return "", err
-	}
-	base, ok := t.Base[wt.name]
-	if !ok {
+	switch {
+	case wt.tip == "":
+		return "", nil
+	case wt.commits < 0:
 		return fmt.Sprintf("kept branch %s in %s (its base is unknown)", t.Branch, wt.name), nil
+	case wt.commits > 0:
+		noun := "commits"
+		if wt.commits == 1 {
+			noun = "commit"
+		}
+		return fmt.Sprintf("kept branch %s in %s (%d %s)", t.Branch, wt.name, wt.commits, noun), nil
 	}
-	n, err := gitx.CountCommits(ctx, wt.repo, base, t.Branch)
+	tip, err := gitx.ResolveCommit(ctx, wt.git, "refs/heads/"+t.Branch)
 	if err != nil {
 		return "", err
 	}
-	if n == 0 {
-		return "", gitx.DeleteBranch(ctx, wt.repo, t.Branch)
+	if tip != wt.tip {
+		return "", fmt.Errorf("branch %s moved during finish; run finish again", t.Branch)
 	}
-	noun := "commits"
-	if n == 1 {
-		noun = "commit"
-	}
-	return fmt.Sprintf("kept branch %s in %s (%d %s)", t.Branch, wt.name, n, noun), nil
+	return "", gitx.DeleteBranch(ctx, wt.git, t.Branch)
 }
 
 // removeTaskDirs removes the task's directory and its workspace's directory

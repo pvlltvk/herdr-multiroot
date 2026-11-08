@@ -199,19 +199,16 @@ func StatusChanges(ctx context.Context, dir string) (Changes, error) {
 
 // CountCommits counts the commits on branch that are not reachable from base.
 func CountCommits(ctx context.Context, dir, base, branch string) (int, error) {
-	out, err := run(ctx, dir, "rev-list", "--count", base+".."+branch)
+	out, err := run(ctx, dir, "rev-list", "--count", base+"..refs/heads/"+branch)
 	if err != nil {
 		return 0, err
 	}
 	return strconv.Atoi(out)
 }
 
-// MainRepo returns the main work tree of the repository that worktree
-// belongs to.
-func MainRepo(ctx context.Context, worktree string) (string, error) {
-	common, err := run(ctx, worktree, "rev-parse", "--path-format=absolute", "--git-common-dir")
-	if err != nil {
-		return "", err
-	}
-	return filepath.Dir(common), nil
+// CommonDir returns the git directory shared by all worktrees of dir's
+// repository. Git commands for the repository work there even when it has no
+// main work tree, as with a bare repository.
+func CommonDir(ctx context.Context, dir string) (string, error) {
+	return run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
