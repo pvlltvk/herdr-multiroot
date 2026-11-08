@@ -37,6 +37,14 @@ type StartResult struct {
 // that can be checked without changing anything is checked first, and a
 // failure removes what the start created.
 func (m *Manager) Start(ctx context.Context, o StartOpts) (StartResult, error) {
+	res, err := m.start(ctx, o)
+	if err == nil {
+		m.refreshSidebar(ctx, o.Workspace)
+	}
+	return res, err
+}
+
+func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 	if err := workspace.ValidName(o.Task); err != nil {
 		return StartResult{}, fmt.Errorf("task: %w", err)
 	}

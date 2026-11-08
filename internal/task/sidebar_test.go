@@ -366,3 +366,81 @@ func TestRefreshSidebar_OneFailureDoesNotStopTheRest(t *testing.T) {
 	}
 	assertReports(t, f, reposReport("w2", "site main"), reposReport("w1", "api main"))
 }
+
+// withSidebar lets f answer the sidebar refresh, failing every report when
+// fail is set.
+func withSidebar(t *testing.T, f *fakeHerdr, fail bool) {
+	t.Helper()
+	f.handlers["pane list"] = replyWith(paneListJSON(t))
+	report := replyWith(nil)
+	if fail {
+		report = failWith([]byte(`{"error":{"code":"boom","message":"report failed"}}`))
+	}
+	f.handlers["workspace report-metadata"] = report
+	f.handlers["pane report-metadata"] = report
+}
+
+func assertRepoReported(t *testing.T, f *fakeHerdr, ws string) {
+	t.Helper()
+	calls := reportCalls(f)
+	if len(calls) != 1 || calls[0][0] != "workspace" || calls[0][2] != ws || calls[0][len(calls[0])-1] != "repos=shop ? · shop-api ?" {
+		t.Fatalf("reports = %q, want one repos report on %s", calls, ws)
+	}
+}
+
+func TestOwnCommandsRefreshTheSidebar(t *testing.T) {
+	commands := []struct {
+		name string
+		run  func(t *testing.T, fail bool) *fakeHerdr
+	}{
+		{"open", func(t *testing.T, fail bool) *fakeHerdr {
+			f := &fakeHerdr{handlers: createHandlers(t)}
+			withSidebar(t, f, fail)
+			m, _ := newOpenManager(t, f, shopWorkspace())
+			m.Sidebar = true
+			if id, err := m.Open(context.Background(), "shop"); err != nil || id != "w1" {
+				t.Fatalf("Open = %q, %v; want w1, nil", id, err)
+			}
+			return f
+		}},
+		{"start", func(t *testing.T, fail bool) *fakeHerdr {
+			f := &fakeHerdr{handlers: startHandlers(t)}
+			withSidebar(t, f, fail)
+			m, _ := newStartManager(t, f, shopWorkspace(), newFakeAdapter("claude"))
+			m.Sidebar = true
+			res, err := m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "fix-auth"})
+			if err != nil || res.Task.Name != "fix-auth" || len(res.Warnings) != 0 {
+				t.Fatalf("Start = %+v, %v; want the task, no warnings", res, err)
+			}
+			return f
+		}},
+		{"finish", func(t *testing.T, fail bool) *fakeHerdr {
+			f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), nil)
+			withSidebar(t, f, fail)
+			m, _ := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
+			m.Sidebar = true
+			if res, err := m.Finish(context.Background(), "shop", "fix-auth", false); err != nil || len(res.Notes) != 0 {
+				t.Fatalf("Finish = %+v, %v; want no notes, nil", res, err)
+			}
+			return f
+		}},
+	}
+	for _, c := range commands {
+		t.Run(c.name, func(t *testing.T) {
+			assertRepoReported(t, c.run(t, false), "w1")
+		})
+		t.Run(c.name+" ignores a failed refresh", func(t *testing.T) {
+			assertRepoReported(t, c.run(t, true), "w1")
+		})
+	}
+}
+
+func TestOwnCommandsLeaveTheSidebarAloneByDefault(t *testing.T) {
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	withSidebar(t, f, false)
+	m, _ := newOpenManager(t, f, shopWorkspace())
+	if _, err := m.Open(context.Background(), "shop"); err != nil {
+		t.Fatal(err)
+	}
+	assertReports(t, f)
+}

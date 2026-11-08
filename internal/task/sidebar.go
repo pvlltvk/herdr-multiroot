@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/gitx"
@@ -17,6 +18,9 @@ import (
 
 // sidebarSource is the source multiroot reports herdr metadata under.
 const sidebarSource = "multiroot"
+
+// sidebarTimeout bounds the refresh after Open, Start and Finish.
+const sidebarTimeout = 5 * time.Second
 
 // tokenLimit is the most characters herdr keeps of a token value.
 const tokenLimit = 80
@@ -108,6 +112,26 @@ func (m *Manager) RefreshSidebar(ctx context.Context, herdrWorkspaceID string) e
 		}
 	}
 	return errors.Join(errs...)
+}
+
+// refreshSidebar refreshes the tokens of the multiroot workspace a command
+// just changed. The command has already succeeded, so a failure is dropped:
+// the next hook refreshes the tokens again.
+func (m *Manager) refreshSidebar(ctx context.Context, workspace string) {
+	if !m.Sidebar {
+		return
+	}
+	st, err := m.Store.Load()
+	if err != nil {
+		return
+	}
+	id := st.Workspaces[workspace].HerdrWorkspaceID
+	if id == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sidebarTimeout)
+	defer cancel()
+	_ = m.RefreshSidebar(ctx, id)
 }
 
 func (m *Manager) reportTaskWork(ctx context.Context, t Task, seq int64) error {

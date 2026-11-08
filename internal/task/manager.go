@@ -29,11 +29,22 @@ type Manager struct {
 	Adapters   map[string]adapter.Adapter // nil means adapter.Builtin()
 	// WorktreeRoot holds isolated tasks' worktrees as <workspace>/<task>/<repo>.
 	WorktreeRoot string
+	// Sidebar makes Open, Start and Finish refresh herdr's sidebar tokens
+	// for the workspace they changed.
+	Sidebar bool
 }
 
 // Open makes sure the herdr workspace for name exists and focuses it. It
 // returns the herdr workspace id.
 func (m *Manager) Open(ctx context.Context, name string) (string, error) {
+	id, err := m.open(ctx, name)
+	if err == nil {
+		m.refreshSidebar(ctx, name)
+	}
+	return id, err
+}
+
+func (m *Manager) open(ctx context.Context, name string) (string, error) {
 	unlock, err := m.Store.Lock()
 	if err != nil {
 		return "", err

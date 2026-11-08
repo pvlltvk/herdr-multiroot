@@ -26,6 +26,14 @@ type FinishResult struct {
 // force, which first saves that work under a backup ref; a branch with
 // commits is always kept.
 func (m *Manager) Finish(ctx context.Context, workspace, name string, force bool) (FinishResult, error) {
+	res, err := m.finish(ctx, workspace, name, force)
+	if err == nil {
+		m.refreshSidebar(ctx, workspace)
+	}
+	return res, err
+}
+
+func (m *Manager) finish(ctx context.Context, workspace, name string, force bool) (FinishResult, error) {
 	unlock, err := m.Store.Lock()
 	if err != nil {
 		return FinishResult{}, err
