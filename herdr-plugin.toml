@@ -20,3 +20,15 @@ placement = "popup"
 width = "90%"
 height = "90%"
 command = ["bin/multiroot"]
+
+# herdr forgets sidebar tokens when its server restarts.
+[[startup]]
+command = ["bin/multiroot", "plugin", "sidebar"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["bin/multiroot", "plugin", "sidebar"]
+
+[[events]]
+on = "workspace.focused"
+command = ["bin/multiroot", "plugin", "sidebar"]

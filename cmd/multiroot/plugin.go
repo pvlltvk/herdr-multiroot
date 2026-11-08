@@ -31,5 +31,31 @@ func newPluginCmd() *cobra.Command {
 			return c.OpenPluginPane(cmd.Context(), id, "ui")
 		},
 	})
+	cmd.AddCommand(&cobra.Command{
+		Use:   "sidebar",
+		Short: "Refresh multiroot's tokens in herdr's sidebar (run by the plugin's hooks)",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			a, err := newApp()
+			if err != nil {
+				return err
+			}
+			m, err := a.manager()
+			if err != nil {
+				return err
+			}
+			return m.RefreshSidebar(cmd.Context(), hookWorkspace())
+		},
+	})
 	return cmd
+}
+
+// hookWorkspace is the herdr workspace an event hook runs for. The startup
+// hook, and a run by hand, get "" and refresh every workspace: herdr sets
+// HERDR_WORKSPACE_ID for them too, to the focused one.
+func hookWorkspace() string {
+	if event := os.Getenv("HERDR_PLUGIN_EVENT"); event == "" || event == "startup" {
+		return ""
+	}
+	return os.Getenv("HERDR_WORKSPACE_ID")
 }

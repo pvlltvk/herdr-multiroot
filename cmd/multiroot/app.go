@@ -41,5 +41,5 @@ func (a *app) manager() (*task.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &task.Manager{Store: a.tasks, Workspaces: a.workspaces, Herdr: h, WorktreeRoot: filepath.Join(data, "worktrees")}, nil
+	return &task.Manager{Store: a.tasks, Workspaces: a.workspaces, Herdr: h, WorktreeRoot: filepath.Join(data, "worktrees"), Sidebar: true}, nil
 }
