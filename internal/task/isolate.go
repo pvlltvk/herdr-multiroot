@@ -142,8 +142,9 @@ func (m *Manager) removeEmptyDirs(ws, task string) {
 }
 
 // copyEntries copies the repo's copy entries that exist in the source
-// checkout into the worktree, replacing tracked files there. Every write goes
-// through an os.Root, so a tracked symlink cannot lead it out of the worktree.
+// checkout into the worktree. What the worktree already has, such as tracked
+// files, is left as it is. Every write goes through an os.Root, so a tracked
+// symlink cannot lead it out of the worktree.
 func copyEntries(wt worktree) (err error) {
 	root, err := os.OpenRoot(wt.path)
 	if err != nil {
@@ -169,13 +170,17 @@ func copyEntries(wt worktree) (err error) {
 }
 
 // copyTree copies a file, symlink or directory tree to dst in root, keeping
-// modes and symlink targets.
+// modes and symlink targets. It merges into existing directories and skips
+// any other path that exists.
 func copyTree(root *os.Root, src, dst string) error {
+	if err := root.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
 	type dir struct {
 		path string
 		perm fs.FileMode
 	}
-	var dirs []dir
+	var created []dir
 	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -189,30 +194,29 @@ func copyTree(root *os.Root, src, dst string) error {
 		if err != nil {
 			return err
 		}
-		if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
 		mode := info.Mode()
 		if !mode.IsDir() && !mode.IsRegular() && mode&fs.ModeSymlink == 0 {
 			return fmt.Errorf("%s is not a file, directory or symlink", path)
 		}
-		if err := removeOtherType(root, target, mode.Type()); err != nil {
+		if have, err := root.Lstat(target); err == nil {
+			if mode.IsDir() && !have.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		} else if !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		switch {
 		case mode.IsDir():
 			// Owner access until the walk is done; the source mode is set after.
-			if err := root.Mkdir(target, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+			if err := root.Mkdir(target, 0o700); err != nil {
 				return err
 			}
-			dirs = append(dirs, dir{target, mode.Perm()})
+			created = append(created, dir{target, mode.Perm()})
 			return nil
 		case mode&fs.ModeSymlink != 0:
 			link, err := os.Readlink(path)
 			if err != nil {
-				return err
-			}
-			if err := root.RemoveAll(target); err != nil {
 				return err
 			}
 			return root.Symlink(link, target)
@@ -223,28 +227,12 @@ func copyTree(root *os.Root, src, dst string) error {
 	if err != nil {
 		return err
 	}
-	for _, d := range slices.Backward(dirs) {
+	for _, d := range slices.Backward(created) {
 		if err := root.Chmod(d.path, d.perm); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// removeOtherType removes what is at path in root unless it is of type typ,
-// so a copy never writes through a symlink or onto a different kind of file.
-func removeOtherType(root *os.Root, path string, typ fs.FileMode) error {
-	info, err := root.Lstat(path)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if info.Mode().Type() == typ {
-		return nil
-	}
-	return root.RemoveAll(path)
 }
 
 func copyFile(root *os.Root, src, dst string, perm fs.FileMode) (err error) {
@@ -253,7 +241,7 @@ func copyFile(root *os.Root, src, dst string, perm fs.FileMode) (err error) {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	out, err := root.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	out, err := root.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm)
 	if err != nil {
 		return err
 	}
@@ -265,7 +253,7 @@ func copyFile(root *os.Root, src, dst string, perm fs.FileMode) (err error) {
 	if _, err := io.Copy(out, in); err != nil {
 		return err
 	}
-	// OpenFile applies the umask and keeps an existing file's mode.
+	// OpenFile applies the umask.
 	return out.Chmod(perm)
 }
 

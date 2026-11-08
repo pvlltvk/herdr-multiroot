@@ -313,7 +313,7 @@ func TestStartIsolated_CreatesCopiedEntries(t *testing.T) {
 
 	for rel, want := range map[string]string{
 		".env":              "SECRET=1\n",
-		"tracked.txt":       "modified in source\n",
+		"tracked.txt":       "committed\n",
 		"config/a.json":     `{"a":1}`,
 		"config/sub/b.json": `{"b":2}`,
 	} {
@@ -355,7 +355,7 @@ func commitSymlink(t *testing.T, repo, name, target string) {
 	runGit(t, repo, "commit", "-q", "-m", "add "+name)
 }
 
-func TestStartIsolated_CopyReplacesSymlinksInWorktree(t *testing.T) {
+func TestStartIsolated_CopyLeavesWhatTheWorktreeHas(t *testing.T) {
 	outside := t.TempDir()
 	writeFile(t, filepath.Join(outside, "victim.txt"), "outside\n")
 	api := initRepo(t, "api")
@@ -376,25 +376,22 @@ func TestStartIsolated_CopyReplacesSymlinksInWorktree(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	if got := treeListing(t, outside); !reflect.DeepEqual(got, []string{outside, filepath.Join(outside, "victim.txt")}) {
+		t.Errorf("outside directory = %q, want only victim.txt", got)
+	}
 	if got, _ := os.ReadFile(filepath.Join(outside, "victim.txt")); string(got) != "outside\n" {
 		t.Errorf("file outside the worktree = %q, want it untouched", got)
 	}
 	wt := e.worktree("t1", ws.Repos[0])
-	for rel, want := range map[string]string{".env": "SECRET=1\n", "config/victim.txt": "from config\n"} {
-		if got, err := os.ReadFile(filepath.Join(wt, rel)); err != nil || string(got) != want {
-			t.Errorf("%s = %q, %v; want %q", rel, got, err, want)
-		}
-	}
-	for _, rel := range []string{".env", "config"} {
-		if li, err := os.Lstat(filepath.Join(wt, rel)); err != nil || li.Mode()&os.ModeSymlink != 0 {
-			t.Errorf("%s in the worktree: mode %v, %v; want the copy, not the tracked symlink", rel, li.Mode(), err)
+	for rel, want := range map[string]string{".env": filepath.Join(outside, "victim.txt"), "config": outside} {
+		if got, err := os.Readlink(filepath.Join(wt, rel)); err != nil || got != want {
+			t.Errorf("%s in the worktree = %q, %v; want the tracked symlink to %s", rel, got, err, want)
 		}
 	}
 }
 
-func TestStartIsolated_CopyKeepsDirectoryModes(t *testing.T) {
+func TestStartIsolated_CopyGivesNewDirectoriesTheSourceMode(t *testing.T) {
 	api := initRepo(t, "api")
-	commitFile(t, api, "secrets/README", "tracked\n")
 	writeFile(t, filepath.Join(api, "secrets", "key"), "k\n")
 	writeFile(t, filepath.Join(api, "secrets", "shared", "team"), "t\n")
 	if err := os.Chmod(filepath.Join(api, "secrets", "shared"), 0o775); err != nil {
@@ -414,6 +411,26 @@ func TestStartIsolated_CopyKeepsDirectoryModes(t *testing.T) {
 	for rel, want := range map[string]fs.FileMode{"secrets": 0o700, "secrets/shared": 0o775} {
 		if info, err := os.Stat(filepath.Join(wt, rel)); err != nil || info.Mode().Perm() != want {
 			t.Errorf("%s: mode %v, %v; want %v", rel, info.Mode().Perm(), err, want)
+		}
+	}
+}
+
+func TestStartIsolated_CopyMergesIntoTrackedDirectories(t *testing.T) {
+	api := initRepo(t, "api")
+	commitFile(t, api, "config/app.json", "committed\n")
+	writeFile(t, filepath.Join(api, "config", "app.json"), "edited in source\n")
+	writeFile(t, filepath.Join(api, "config", "local.json"), "local\n")
+
+	ws := isolateWorkspace(false, api)
+	ws.Repos[0].Copy = []string{"config"}
+	e := newIsolateEnv(t, ws)
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	wt := e.worktree("t1", ws.Repos[0])
+	for rel, want := range map[string]string{"config/app.json": "committed\n", "config/local.json": "local\n"} {
+		if got, err := os.ReadFile(filepath.Join(wt, rel)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", rel, got, err, want)
 		}
 	}
 }
