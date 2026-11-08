@@ -103,7 +103,8 @@ func (m *Manager) createWorktrees(ctx context.Context, wts []worktree, ws, task 
 // removeCreated undoes createWorktrees for a failed start. It runs even when
 // ctx has ended. A repo counts as created when git registered a worktree on
 // the task branch at its path; git can fail after creating both (in a hook),
-// and a branch without that worktree belongs to someone else.
+// and a branch without that worktree belongs to someone else, as does a
+// worktree of another branch at that path.
 func (m *Manager) removeCreated(ctx context.Context, wts []worktree, ws, task string) error {
 	ctx = context.WithoutCancel(ctx)
 	branch := taskBranch(ws, task)
@@ -114,7 +115,11 @@ func (m *Manager) removeCreated(ctx context.Context, wts []worktree, ws, task st
 			errs = append(errs, fmt.Errorf("roll back %s: %w", wt.name, err))
 			continue
 		}
-		if registered && got == branch {
+		if registered && got != branch {
+			errs = append(errs, fmt.Errorf("roll back %s: left %s as it is: another worktree of the repo is registered there", wt.name, wt.path))
+			continue
+		}
+		if registered {
 			if err := gitx.RemoveWorktree(ctx, wt.repo, wt.path); err != nil {
 				errs = append(errs, fmt.Errorf("roll back %s: %w", wt.name, err))
 				continue

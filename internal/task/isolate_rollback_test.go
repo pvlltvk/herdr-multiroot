@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
 )
 
 const rollbackBranch = "multiroot/shop/t1"
@@ -163,6 +165,32 @@ func TestStartIsolated_RollbackKeepsBranchThatAppearedInRepo2(t *testing.T) {
 	}
 	assertStateUnchanged(t, r.store, r.state)
 	r.herdr.assertCalls(t)
+}
+
+func TestStartIsolated_RollbackLeavesAnotherBranchsWorktreeAtThePath(t *testing.T) {
+	r := newRollbackEnv(t, false)
+	webPath := r.worktree("t1", r.ws.Repos[1])
+	// Between preflight and web's worktree add, something else puts a
+	// worktree of web on another branch at web's planned path.
+	installHook(t, r.api, "post-checkout",
+		"unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX\n"+
+			adapter.ShellJoin([]string{"git", "-C", r.web, "worktree", "add", "--quiet", "-b", "other", webPath}))
+
+	err := r.start(context.Background())
+
+	if err == nil || !strings.Contains(err.Error(), "left "+webPath+" as it is") {
+		t.Fatalf("err = %v, want it to say %s was left alone", err, webPath)
+	}
+	if out := runGit(t, r.web, "worktree", "list", "--porcelain"); !strings.Contains(out, "branch refs/heads/other") {
+		t.Errorf("web worktrees = %q, want the other branch's worktree kept", out)
+	}
+	if _, err := os.Stat(filepath.Join(webPath, "README.md")); err != nil {
+		t.Errorf("other branch's worktree files: %v, want them kept", err)
+	}
+	if out := runGit(t, r.api, "branch", "--list", rollbackBranch); out != "" {
+		t.Errorf("api still has branch %q", out)
+	}
+	assertOnlyMainWorktree(t, r.api)
 }
 
 func TestStartIsolated_RollbackWhenCopyFails(t *testing.T) {
