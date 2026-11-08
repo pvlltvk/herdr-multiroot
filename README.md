@@ -16,6 +16,9 @@ resume after a herdr restart and the Codex adapter are not there yet.
 - git 2.20 or newer
 - Go 1.27 to build (the toolchain directive fetches go1.27.3 automatically)
 - [Claude Code](https://claude.com/claude-code) (`claude`) on `PATH`
+- One herdr session: multiroot keeps one state for all of them, so with several
+  named sessions (`herdr --session`) its tasks can be matched to the wrong
+  workspace or tab
 
 ## Install
 

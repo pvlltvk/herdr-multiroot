@@ -311,6 +311,7 @@ Resolved (2026-10-31): herdr 0.9.1 compatibility, the `plugin_action` key bindin
 - Built-in adapters beyond Claude Code and Codex (custom adapters in config only).
 - Diff view, PR creation, Obsidian sync, Docker/Podman sandbox.
 - Remote machines (`herdr --machine`).
+- Several herdr sessions (`herdr --session <name>`): there is one `state.json` for all of them, and herdr ids such as `w1` repeat across sessions, so tasks of one session can be matched to another session's workspace and tab. Use multiroot from one herdr session until state is kept per session.
 
 ## Appendix: standalone option (not chosen)
 
