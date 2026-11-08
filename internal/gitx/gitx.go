@@ -288,6 +288,15 @@ func StatusChanges(ctx context.Context, dir string) (Changes, error) {
 	return c, nil
 }
 
+// HeadName returns the branch checked out in dir, also when it has no commits
+// yet, or the short commit id of a detached HEAD.
+func HeadName(ctx context.Context, dir string) (string, error) {
+	if branch, err := run(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
+		return branch, nil
+	}
+	return run(ctx, dir, "rev-parse", "--short", "HEAD")
+}
+
 // CountCommits counts the commits on branch that are not reachable from base.
 func CountCommits(ctx context.Context, dir, base, branch string) (int, error) {
 	out, err := run(ctx, dir, "rev-list", "--count", base+"..refs/heads/"+branch)

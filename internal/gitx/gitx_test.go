@@ -367,3 +367,29 @@ func TestDeleteBranchAt(t *testing.T) {
 		t.Errorf("branch config left behind: %s", out)
 	}
 }
+
+func TestHeadName(t *testing.T) {
+	ctx := context.Background()
+
+	unborn := gitInit(t)
+	git(t, unborn, "symbolic-ref", "HEAD", "refs/heads/trunk")
+	if got, err := HeadName(ctx, unborn); err != nil || got != "trunk" {
+		t.Errorf("unborn branch: %q, %v; want trunk", got, err)
+	}
+
+	repo := repoWithCommit(t)
+	git(t, repo, "checkout", "-q", "-b", "feat/login")
+	if got, err := HeadName(ctx, repo); err != nil || got != "feat/login" {
+		t.Errorf("on a branch: %q, %v; want feat/login", got, err)
+	}
+
+	git(t, repo, "checkout", "-q", "--detach")
+	short := git(t, repo, "rev-parse", "--short", "HEAD")
+	if got, err := HeadName(ctx, repo); err != nil || got != short {
+		t.Errorf("detached: %q, %v; want %q", got, err, short)
+	}
+
+	if _, err := HeadName(ctx, t.TempDir()); err == nil {
+		t.Error("not a repository: want an error")
+	}
+}
