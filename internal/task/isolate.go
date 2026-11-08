@@ -279,14 +279,29 @@ func launchCommand(wts []worktree, agent []string) string {
 		if len(wt.setup) == 0 {
 			continue
 		}
-		script = append(script, adapter.ShellJoin([]string{"cd", wt.path}))
-		script = append(script, wt.setup...)
+		script = append(script, setupStep(adapter.ShellJoin([]string{"cd", wt.path})))
+		for _, line := range wt.setup {
+			script = append(script, setupStep(line))
+		}
 	}
 	if len(script) == 0 {
 		return adapter.ShellJoin(agent)
 	}
-	setup := "export PAGER=cat GIT_PAGER=cat; set -ex; " + strings.Join(script, "; ")
+	// Each line is evaluated on its own, so a comment or a trailing ";" ends
+	// with its line; mr_run prints it first, as set -x would.
+	setup := `export PAGER=cat GIT_PAGER=cat; set -e; mr_run() { printf '+ %s\n' "$1" >&2; eval "$1"; }; ` + strings.Join(script, "; ")
 	return adapter.ShellJoin([]string{"sh", "-c", setup}) + " && " + adapter.ShellJoin(agent)
+}
+
+// setupStep runs one setup line through mr_run. The pane command is typed
+// into the shell as one line, so a line with newlines is passed escaped and
+// printf restores it.
+func setupStep(line string) string {
+	if !strings.Contains(line, "\n") {
+		return "mr_run " + adapter.ShellJoin([]string{line})
+	}
+	escaped := strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(line)
+	return `mr_run "$(printf '%b' ` + adapter.ShellJoin([]string{escaped}) + `)"`
 }
 
 // uncommittedWarnings names the repos whose source checkouts have changes

@@ -51,6 +51,47 @@ func TestStartIsolated_SetupRunsInPaneBeforeAgent(t *testing.T) {
 	}
 }
 
+func TestStartIsolated_SetupKeepsEachLineWhole(t *testing.T) {
+	ws := isolateWorkspace(false, initRepo(t, "api"))
+	ws.Repos[0].Setup = []string{
+		"echo a >> ../order # a comment ends with its line",
+		"echo b >> ../order;",
+		"printf '%s\\n' 'c\\d' >> ../order\necho e >> ../order",
+		"false",
+		"echo after-failure >> ../order",
+	}
+	e := newIsolateEnv(t, ws)
+	marker := filepath.Join(t.TempDir(), "agent-ran")
+	e.ad.launch = adapter.Launch{Argv: []string{"touch", marker}}
+
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := paneCommand(t, e.herdr)
+	if strings.Contains(cmd, "\n") {
+		t.Fatalf("pane command = %q, want one line: herdr types it into the shell", cmd)
+	}
+	run := exec.Command("sh", "-c", cmd)
+	run.Dir = e.worktree("t1", ws.Repos[0])
+	var trace strings.Builder
+	run.Stderr = &trace
+	if err := run.Run(); err == nil {
+		t.Error("pane command succeeded despite a failing setup line")
+	}
+	order, _ := os.ReadFile(filepath.Join(filepath.Dir(run.Dir), "order"))
+	if got, want := string(order), "a\nb\nc\\d\ne\n"; got != want {
+		t.Errorf("setup wrote %q, want %q", got, want)
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Error("the agent ran after a failing setup line")
+	}
+	for _, want := range []string{"+ cd " + run.Dir + "\n", "+ echo a >> ../order # a comment ends with its line\n", "+ false\n"} {
+		if !strings.Contains(trace.String(), want) {
+			t.Errorf("trace = %q, want it to show %q", trace.String(), want)
+		}
+	}
+}
+
 func TestStartIsolated_SetupRunsWithoutPager(t *testing.T) {
 	ws := isolateWorkspace(false, initRepo(t, "api"))
 	ws.Repos[0].Setup = []string{`echo "setup: $PAGER $GIT_PAGER"`}
