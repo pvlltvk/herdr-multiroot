@@ -251,3 +251,25 @@ func (c *Client) ListAgents(ctx context.Context) ([]Agent, error) {
 func (c *Client) OpenPluginPane(ctx context.Context, pluginID, entrypoint string) error {
 	return c.call(ctx, nil, "plugin", "pane", "open", "--plugin", pluginID, "--entrypoint", entrypoint)
 }
+
+// ReportWorkspaceToken sets a display token shown as $name in herdr's
+// sidebar space rows, or clears it when value is empty. herdr ignores a
+// report whose seq is not above the last one it accepted from source.
+func (c *Client) ReportWorkspaceToken(ctx context.Context, workspaceID, source string, seq int64, name, value string) error {
+	return c.call(ctx, nil, reportArgs("workspace", workspaceID, source, seq, name, value)...)
+}
+
+// ReportPaneToken is ReportWorkspaceToken for a pane, shown in the sidebar's
+// agent rows.
+func (c *Client) ReportPaneToken(ctx context.Context, paneID, source string, seq int64, name, value string) error {
+	return c.call(ctx, nil, reportArgs("pane", paneID, source, seq, name, value)...)
+}
+
+// reportArgs puts the id before the flags: herdr 0.9 rejects it after them.
+func reportArgs(kind, id, source string, seq int64, name, value string) []string {
+	args := []string{kind, "report-metadata", id, "--source", source, "--seq", strconv.FormatInt(seq, 10)}
+	if value == "" {
+		return append(args, "--clear-token", name)
+	}
+	return append(args, "--token", name+"="+value)
+}
