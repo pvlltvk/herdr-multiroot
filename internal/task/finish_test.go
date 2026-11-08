@@ -176,18 +176,32 @@ func TestFinish_ClosesTabAndRemovesTask_WhenAgentIsNotBusy(t *testing.T) {
 }
 
 func TestFinish_RefusesWithoutForce_WhenAnotherPaneInTheTabIsBusy(t *testing.T) {
-	f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), []statusAgent{{pane: "w1:p2", status: "idle"}})
-	f.handlers["tab list"] = replyWith(listJSON(t, "tabs", []map[string]any{{"tab_id": "w1:t2", "workspace_id": "w1", "agent_status": "working"}}))
-	m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
-	before := loadState(t, store)
-
-	_, err := m.Finish(context.Background(), "shop", "fix-auth", false)
-
-	if !errors.Is(err, ErrAgentBusy) {
-		t.Fatalf("err = %v, want ErrAgentBusy", err)
+	tests := []struct {
+		name string
+		root []statusAgent
+		tab  string
+	}{
+		{"root idle", []statusAgent{{pane: "w1:p2", status: "idle"}}, "working"},
+		{"root done, which outranks working in ls", []statusAgent{{pane: "w1:p2", status: "done"}}, "working"},
+		{"root done, split blocked", []statusAgent{{pane: "w1:p2", status: "done"}}, "blocked"},
+		{"root agent gone", nil, "working"},
 	}
-	assertNoTabClose(t, f)
-	assertStateUnchanged(t, store, before)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), tc.root)
+			f.handlers["tab list"] = replyWith(listJSON(t, "tabs", []map[string]any{{"tab_id": "w1:t2", "workspace_id": "w1", "agent_status": tc.tab}}))
+			m, store := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))
+			before := loadState(t, store)
+
+			_, err := m.Finish(context.Background(), "shop", "fix-auth", false)
+
+			if !errors.Is(err, ErrAgentBusy) {
+				t.Fatalf("err = %v, want ErrAgentBusy", err)
+			}
+			assertNoTabClose(t, f)
+			assertStateUnchanged(t, store, before)
+		})
+	}
 }
 
 func TestFinish_RemovesTaskWithoutClosingTab_WhenTaskIsClosed(t *testing.T) {

@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 )
@@ -47,8 +46,8 @@ func (m *Manager) Finish(ctx context.Context, workspace, name string, force bool
 		return FinishResult{}, err
 	}
 	status := live[0].Status
-	if !force && slices.Contains([]string{"working", "blocked"}, status) {
-		return FinishResult{}, fmt.Errorf("task %s/%s is %s: %w", workspace, name, status, ErrAgentBusy)
+	if busy := live[0].busy; !force && busy != "" {
+		return FinishResult{}, fmt.Errorf("task %s/%s is %s: %w", workspace, name, busy, ErrAgentBusy)
 	}
 
 	var res FinishResult

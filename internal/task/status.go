@@ -18,6 +18,7 @@ const (
 type TaskStatus struct {
 	Task
 	Status string
+	busy   string // working or blocked when any agent in the task's tab is, whatever Status shows
 }
 
 // Status reports the live status of every task, most urgent first. It only
@@ -84,15 +85,21 @@ func (m *Manager) liveStatuses(ctx context.Context, tasks []Task) ([]TaskStatus,
 
 	out := make([]TaskStatus, 0, len(tasks))
 	for _, t := range tasks {
-		status := StatusClosed
+		ts := TaskStatus{Task: t, Status: StatusClosed}
 		h := t.Herdr
 		if tab, ok := tabs[h.TabID]; ok && live(t) {
-			status = StatusStopped
-			if s, ok := agentStatus[h.PaneID]; ok {
-				status = moreUrgent(s, tab.AgentStatus)
+			s, ok := agentStatus[h.PaneID]
+			switch {
+			case ok:
+				ts.Status = moreUrgent(s, tab.AgentStatus)
+			case statusRank(tab.AgentStatus) <= statusRank("working"):
+				ts.Status = tab.AgentStatus
+			default:
+				ts.Status = StatusStopped
 			}
+			ts.busy = busyStatus(s, tab.AgentStatus)
 		}
-		out = append(out, TaskStatus{Task: t, Status: status})
+		out = append(out, ts)
 	}
 	return out, nil
 }
@@ -104,6 +111,18 @@ func moreUrgent(pane, tab string) string {
 		return tab
 	}
 	return pane
+}
+
+// busyStatus returns blocked or working when any of the statuses is, blocked
+// first, and "" otherwise. Status ranks done above working for attention, so
+// it cannot tell on its own whether an agent is still busy.
+func busyStatus(statuses ...string) string {
+	for _, busy := range []string{"blocked", "working"} {
+		if slices.Contains(statuses, busy) {
+			return busy
+		}
+	}
+	return ""
 }
 
 // statusRank orders statuses by how much attention they need. Unrecognised
