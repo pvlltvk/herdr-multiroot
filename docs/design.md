@@ -157,10 +157,10 @@ herdr detects Claude Code and Codex from the screen without any integration inst
 
 herdr's own `branch` and `git_status` on a workspace row come from the workspace's cwd, the primary repo only. herdr-multiroot reports display-only tokens (source `multiroot`) that the user places in their herdr config; it never edits that config. The README shows the rows:
 
-- `$repos` on every herdr workspace that belongs to a multiroot workspace: each repo in workspace order as `<name> <branch>`, plus `*` when it has uncommitted changes (untracked files count, ignored ones do not), joined with ` · `, e.g. `api main* · web feat/login`. A detached HEAD shows its short id, a branch without commits its name, a missing or non-git repo `<name> ?`.
+- `$repos` on every herdr workspace that belongs to a multiroot workspace: each repo in workspace order as `<name> <branch>`, joined with ` · `, e.g. `api main · web feat/login`. A detached HEAD shows its short id, a branch without commits its name, a missing or non-git repo `<name> ?`. It shows no uncommitted changes, like herdr's own `branch`: on a main checkout they are mostly local config and build output, and reading them takes a `git status` per repo on every refresh.
 - `$task` on the root pane of every isolated task: per repo with something, `+N` commits on the task branch beyond its base (`+?` when the base no longer resolves), `*` for what finish would call uncommitted (changed files, edited copies, commits not on any branch), or `gone` for a missing worktree, e.g. `api +2* · web +1`. A repo with nothing is left out; with nothing at all the token is cleared and herdr hides the row. Shared-checkout tasks get no token.
 
-Both fit herdr's 80 characters: the longest branch is shortened from the left (`…` + its tail, down to 8 characters), then only the names (with `*`) are kept, then the text is cut with `…`.
+Both fit herdr's 80 characters: the longest branch is shortened from the left (`…` + its tail, down to 8 characters), then only the names (with `$task`'s `*`) are kept, then the text is cut with `…`.
 
 `multiroot plugin sidebar` refreshes the tokens. It reads the workspace files, the state (without the lock: it changes nothing) and git, matches herdr workspaces by stored id and label as `open` does, and skips a workspace that is not open and a task whose pane is gone. Run by an event hook it refreshes only the event's workspace (`HERDR_WORKSPACE_ID`); run by the startup hook or by hand, every open workspace. Every report of one run carries the same `--seq`, the Unix time in ms when it started, so herdr ignores an older, slower run that finishes later. A failure for one workspace or task does not stop the others; the command then exits 1 and herdr's plugin log has the error.
 
@@ -170,7 +170,9 @@ It runs:
 - from `[[events]]` hooks on `pane.agent_status_changed` (an agent finishing a turn has usually committed or edited) and `workspace.focused`;
 - at the end of `open`, `start` and `finish` (CLI and popup), for their workspace, after the state lock is released, with a 5 s limit; a failure there is ignored, the command already succeeded.
 
-There is no periodic refresh: changes made by hand in a plain shell show up at the next of these.
+There is no periodic refresh and no background process. herdr refreshes its own `branch` live (a branch switch shows within ~0.8 s, measured on 0.9.1 and 0.9.5), but it cannot refresh a plugin's tokens; a refresher of our own would mean a long-lived process polling git. Agents make most of the changes these tokens show, and an agent that edits, commits or switches branches changes its status when it finishes its turn, which runs the hook. Changes made by hand in a plain shell show up at the next trigger.
+
+All git calls run with `--no-optional-locks`: `git status` would otherwise lock and rewrite the index to refresh its cached file info, and an agent's `git add` or `git commit` in that repo at the same moment would fail on `index.lock`.
 
 ## UI (popup pane)
 

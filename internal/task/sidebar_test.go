@@ -20,11 +20,6 @@ func TestReadRepoHead(t *testing.T) {
 	clean := initRepo(t, "clean")
 	modified := initRepo(t, "modified")
 	writeFile(t, filepath.Join(modified, "README.md"), "edited\n")
-	untracked := initRepo(t, "untracked")
-	writeFile(t, filepath.Join(untracked, "new.txt"), "new\n")
-	ignored := initRepo(t, "ignored")
-	commitFile(t, ignored, ".gitignore", "*.log\n")
-	writeFile(t, filepath.Join(ignored, "build.log"), "noise\n")
 	detached := initRepo(t, "detached")
 	runGit(t, detached, "checkout", "-q", "--detach")
 	short := runGit(t, detached, "rev-parse", "--short", "HEAD")
@@ -40,9 +35,7 @@ func TestReadRepoHead(t *testing.T) {
 		want repoHead
 	}{
 		{"clean", workspace.Repo{Path: clean}, repoHead{name: "clean", branch: "main"}},
-		{"modified tracked file", workspace.Repo{Path: modified}, repoHead{name: "modified", branch: "main", dirty: true}},
-		{"untracked file only", workspace.Repo{Path: untracked}, repoHead{name: "untracked", branch: "main", dirty: true}},
-		{"ignored file only", workspace.Repo{Path: ignored}, repoHead{name: "ignored", branch: "main"}},
+		{"uncommitted changes", workspace.Repo{Path: modified}, repoHead{name: "modified", branch: "main"}},
 		{"detached HEAD", workspace.Repo{Path: detached}, repoHead{name: "detached", branch: short}},
 		{"no commits yet", workspace.Repo{Path: unborn}, repoHead{name: "unborn", branch: "main"}},
 		{"named repo", workspace.Repo{Path: clean, Name: "api"}, repoHead{name: "api", branch: "main"}},
@@ -72,23 +65,23 @@ func TestReposToken(t *testing.T) {
 		heads []repoHead
 		want  string
 	}{
-		{"branch and dirty marker in workspace order",
-			[]repoHead{{name: "api", branch: "main", dirty: true}, {name: "web", branch: "feat/login"}},
-			"api main* · web feat/login"},
+		{"branches in workspace order",
+			[]repoHead{{name: "api", branch: "main"}, {name: "web", branch: "feat/login"}},
+			"api main · web feat/login"},
 		{"unknown head", []repoHead{{name: "api"}, {name: "web", branch: "main"}}, "api ? · web main"},
 		{"long branch shortened from the left",
 			[]repoHead{{name: "api", branch: long}},
 			"api …" + strings.Repeat("b", 75)},
 		{"longest branch shortened first",
-			[]repoHead{{name: "api", branch: "main"}, {name: "web", branch: "feature/" + strings.Repeat("x", 70) + "-login", dirty: true}},
-			"api main · web …" + strings.Repeat("x", 57) + "-login*"},
+			[]repoHead{{name: "api", branch: "main"}, {name: "web", branch: "feature/" + strings.Repeat("x", 70) + "-login"}},
+			"api main · web …" + strings.Repeat("x", 58) + "-login"},
 		{"names only when branches cannot shrink enough",
 			[]repoHead{
-				{name: "aaaaaaaaaa", branch: strings.Repeat("1", 30)}, {name: "bbbbbbbbbb", branch: strings.Repeat("2", 30), dirty: true},
+				{name: "aaaaaaaaaa", branch: strings.Repeat("1", 30)}, {name: "bbbbbbbbbb", branch: strings.Repeat("2", 30)},
 				{name: "cccccccccc", branch: strings.Repeat("3", 30)}, {name: "dddddddddd", branch: strings.Repeat("4", 30)},
 				{name: "eeeeeeeeee", branch: strings.Repeat("5", 30)}, {name: "ffffffffff", branch: strings.Repeat("6", 30)},
 			},
-			"aaaaaaaaaa · bbbbbbbbbb* · cccccccccc · dddddddddd · eeeeeeeeee · ffffffffff"},
+			"aaaaaaaaaa · bbbbbbbbbb · cccccccccc · dddddddddd · eeeeeeeeee · ffffffffff"},
 		{"names cut when even they do not fit",
 			[]repoHead{
 				{name: "repository-one", branch: "main"}, {name: "repository-two", branch: "main"},
@@ -212,12 +205,11 @@ func TestRefreshSidebar_ReportsReposAndTaskWork(t *testing.T) {
 	commitN(t, e.wt(0), 2)
 	writeFile(t, filepath.Join(e.wt(0), "draft.txt"), "wip\n")
 	commitN(t, e.wt(1), 1)
-	writeFile(t, filepath.Join(e.ws.Repos[1].Path, "notes.txt"), "x\n")
 
 	e.refresh(t, "")
 
 	assertReports(t, e.herdr,
-		reposReport("w1", "api main · web main*"),
+		reposReport("w1", "api main · web main"),
 		taskReport("w1:p2", "api +2* · web +1"),
 	)
 }
@@ -232,7 +224,7 @@ func TestRefreshSidebar_TaskWorkCountsWhatFinishWouldRefuse(t *testing.T) {
 	e.refresh(t, "")
 
 	assertReports(t, e.herdr,
-		reposReport("w1", "api main* · web main"),
+		reposReport("w1", "api main · web main"),
 		taskReport("w1:p2", "api* · web*"),
 	)
 }
@@ -244,7 +236,7 @@ func TestRefreshSidebar_UnchangedCopiesAreNotWork(t *testing.T) {
 	e.refresh(t, "")
 
 	assertReports(t, e.herdr,
-		reposReport("w1", "api main* · web main"),
+		reposReport("w1", "api main · web main"),
 		taskReport("w1:p2", ""),
 	)
 }

@@ -118,12 +118,13 @@ Task state is kept in `$XDG_STATE_HOME/herdr/plugins/multiroot/state.json`.
 
 ### herdr sidebar
 
-herdr's sidebar shows a workspace's branch from its first repo only.
-herdr-multiroot reports two extra fields that you can place in the sidebar rows
-of `~/.config/herdr/config.toml` (herdr calls them tokens):
+herdr's sidebar shows a workspace's branch and ahead/behind counts (`branch`,
+`git_status`) from its first repo only. herdr-multiroot reports two extra fields
+that you can place in the sidebar rows of `~/.config/herdr/config.toml` (herdr
+calls them tokens):
 
-- `$repos`, under a workspace: each repo with its branch, `*` when it has
-  uncommitted changes, e.g. `api main* · web feat/login`;
+- `$repos`, under a workspace: each repo with its branch, e.g.
+  `api main · web feat/login`;
 - `$task`, under an isolated task's agent: per repo, commits on the task branch
   and `*` for uncommitted work, e.g. `api +2* · web +1` (hidden while there is
   nothing).
@@ -133,6 +134,7 @@ of `~/.config/herdr/config.toml` (herdr calls them tokens):
 rows = [
   ["state_icon", "workspace"],
   ["$repos"],
+  ["git_status"],
 ]
 
 [ui.sidebar.agents]
@@ -143,12 +145,17 @@ rows = [
 ]
 ```
 
-Rows with nothing to show disappear, so other workspaces show no `$repos`
-row; to keep herdr's branch row for them, add `["branch", "git_status"]` as
-another row (multiroot workspaces then show both). herdr-multiroot
-refreshes the fields when herdr starts, when an agent's status changes, when a
-workspace gets focus, and after `open`, `start` and `finish`;
-`multiroot plugin sidebar` refreshes them by hand.
+Rows with nothing to show disappear: `git_status` shows only when the first repo
+is ahead of or behind its upstream, and other workspaces show no `$repos` row;
+to keep herdr's branch for them, add `["branch"]` as another row (multiroot
+workspaces then show the first repo's branch twice).
+
+herdr updates its own `branch` and `git_status` by itself. herdr-multiroot has no
+background process; it refreshes its fields when herdr starts, when an agent's
+status changes (an agent that edits, commits or switches branches is covered),
+when a workspace gets focus, and after `open`, `start` and `finish`. A change you
+make by hand in a shell shows at the next of these, or right away with
+`multiroot plugin sidebar`.
 
 ### herdr integrations
 

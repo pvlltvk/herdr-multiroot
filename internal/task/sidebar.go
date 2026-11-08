@@ -36,7 +36,6 @@ const tokenSep = " · "
 type repoHead struct {
 	name   string
 	branch string
-	dirty  bool
 }
 
 // repoWork is what the $task token shows for one repo of an isolated task.
@@ -160,16 +159,9 @@ func readRepoHead(ctx context.Context, r workspace.Repo) repoHead {
 	if ok, err := gitx.IsWorkTree(ctx, dir); err != nil || !ok {
 		return head
 	}
-	branch, err := gitx.HeadName(ctx, dir)
-	if err != nil {
-		return head
+	if branch, err := gitx.HeadName(ctx, dir); err == nil {
+		head.branch = branch
 	}
-	changes, err := gitx.StatusChanges(ctx, dir)
-	if err != nil {
-		return head
-	}
-	head.branch = branch
-	head.dirty = len(changes.Tracked)+len(changes.Untracked) > 0
 	return head
 }
 
@@ -192,9 +184,6 @@ func reposToken(heads []repoHead) string {
 		p := tokenPart{name: h.name, detail: h.branch, shrinkable: true}
 		if h.branch == "" {
 			p.detail, p.shrinkable = "?", false
-		}
-		if h.dirty {
-			p.mark = "*"
 		}
 		parts = append(parts, p)
 	}
