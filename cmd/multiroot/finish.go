@@ -34,6 +34,6 @@ func newFinishCmd() *cobra.Command {
 			return err
 		},
 	}
-	cmd.Flags().BoolVar(&force, "force", false, "finish even if the agent is working or blocked, discarding uncommitted changes in its worktrees")
+	cmd.Flags().BoolVar(&force, "force", false, "finish even if the agent is working or blocked, or its worktrees have uncommitted work (saved under refs/multiroot-backup/ first)")
 	return cmd
 }

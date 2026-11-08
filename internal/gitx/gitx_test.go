@@ -268,3 +268,102 @@ func realPath(t *testing.T, p string) string {
 	}
 	return r
 }
+
+func repoIgnoringEnv(t *testing.T) string {
+	t.Helper()
+	repo := repoWithCommit(t)
+	write(t, filepath.Join(repo, ".gitignore"), ".env\n*.log\n")
+	write(t, filepath.Join(repo, "tracked.txt"), "committed\n")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "files")
+	return repo
+}
+
+func TestUntrackedFiles(t *testing.T) {
+	repo := repoIgnoringEnv(t)
+	write(t, filepath.Join(repo, ".env"), "x")
+	write(t, filepath.Join(repo, "config", "a.json"), "{}")
+	write(t, filepath.Join(repo, "other.txt"), "x")
+
+	got, err := UntrackedFiles(context.Background(), repo, []string{".env", "config", "missing", "*", "tracked.txt"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{".env", "config/a.json"}; !slices.Equal(got, want) {
+		t.Errorf("UntrackedFiles = %q, want %q (ignored included, patterns taken literally)", got, want)
+	}
+}
+
+func TestUnbranchedCommits(t *testing.T) {
+	ctx := context.Background()
+	repo := repoWithCommit(t)
+	if n, err := UnbranchedCommits(ctx, repo); err != nil || n != 0 {
+		t.Errorf("on a branch: %d, %v; want 0", n, err)
+	}
+	git(t, repo, "checkout", "-q", "--detach")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "detached")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "detached 2")
+	if n, err := UnbranchedCommits(ctx, repo); err != nil || n != 2 {
+		t.Errorf("two commits on a detached HEAD: %d, %v; want 2", n, err)
+	}
+}
+
+func TestSnapshot(t *testing.T) {
+	ctx := context.Background()
+	repo := repoIgnoringEnv(t)
+	head := git(t, repo, "rev-parse", "HEAD")
+	write(t, filepath.Join(repo, "tracked.txt"), "edited\n")
+	write(t, filepath.Join(repo, "new.txt"), "new\n")
+	write(t, filepath.Join(repo, ".env"), "SECRET=2\n")
+	write(t, filepath.Join(repo, "build.log"), "noise\n")
+	status := git(t, repo, "status", "--porcelain")
+
+	sha, err := Snapshot(ctx, repo, []string{".env"}, "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := git(t, repo, "rev-parse", sha+"^"); got != head {
+		t.Errorf("snapshot parent = %s, want HEAD %s", got, head)
+	}
+	for path, want := range map[string]string{"tracked.txt": "edited", "new.txt": "new", ".env": "SECRET=2"} {
+		if got := git(t, repo, "show", sha+":"+path); got != want {
+			t.Errorf("%s in snapshot = %q, want %q", path, got, want)
+		}
+	}
+	if files := git(t, repo, "ls-tree", "-r", "--name-only", sha); strings.Contains(files, "build.log") {
+		t.Errorf("snapshot has an ignored file that was not asked for: %q", files)
+	}
+	if got := git(t, repo, "status", "--porcelain"); got != status {
+		t.Errorf("status after snapshot = %q, want it unchanged %q", got, status)
+	}
+	if got := git(t, repo, "rev-parse", "HEAD"); got != head {
+		t.Errorf("HEAD moved to %s", got)
+	}
+}
+
+func TestDeleteBranchAt(t *testing.T) {
+	ctx := context.Background()
+	repo := repoWithCommit(t)
+	base := git(t, repo, "rev-parse", "HEAD")
+	git(t, repo, "branch", "mr/t1")
+	git(t, repo, "config", "branch.mr/t1.remote", "origin")
+	git(t, repo, "commit", "-q", "--allow-empty", "-m", "other")
+	other := git(t, repo, "rev-parse", "HEAD")
+
+	if err := DeleteBranchAt(ctx, repo, "mr/t1", other); err == nil {
+		t.Error("deleted a branch that is not at the expected commit")
+	}
+	if ok, _ := BranchExists(ctx, repo, "mr/t1"); !ok {
+		t.Fatal("branch gone after a refused delete")
+	}
+	if err := DeleteBranchAt(ctx, repo, "mr/t1", base); err != nil {
+		t.Fatal(err)
+	}
+	if ok, _ := BranchExists(ctx, repo, "mr/t1"); ok {
+		t.Error("branch still there")
+	}
+	if out, err := exec.Command("git", "-C", repo, "config", "--get-regexp", `^branch\.mr/t1\.`).Output(); err == nil {
+		t.Errorf("branch config left behind: %s", out)
+	}
+}

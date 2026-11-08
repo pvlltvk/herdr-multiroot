@@ -82,8 +82,12 @@ asks once per new worktree whether to trust it.
 
 `multiroot finish` on an isolated task removes its worktrees. A branch with
 commits is kept (finish says so); a branch with nothing new is deleted. Finish
-refuses while a worktree has uncommitted changes; `--force` discards them, but
-never deletes a branch with commits.
+refuses while a worktree has uncommitted work: changed or new files (copied
+files count once they differ from the original, even when git ignores them) or
+commits on a detached HEAD. `--force` finishes anyway after saving that work as
+a commit under `refs/multiroot-backup/<workspace>/<task>/<time>` in the repo
+(`git for-each-ref refs/multiroot-backup` lists them; `git branch <name> <ref>`
+gets one back). It never deletes a branch with commits.
 
 ### Workspace file
 

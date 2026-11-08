@@ -60,7 +60,15 @@ func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
 // output runs git in dir and returns its stdout. A failure names the
 // command and carries git's stderr.
 func output(ctx context.Context, dir string, args ...string) ([]byte, error) {
+	return outputEnv(ctx, dir, nil, args...)
+}
+
+// outputEnv is output with env added to git's environment.
+func outputEnv(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
 	cmd := command(ctx, dir, args...)
+	if env != nil {
+		cmd.Env = append(os.Environ(), env...)
+	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	out, err := cmd.Output()
@@ -161,6 +169,89 @@ func PruneWorktrees(ctx context.Context, repo string) error {
 func DeleteBranch(ctx context.Context, repo, branch string) error {
 	_, err := run(ctx, repo, "branch", "-D", branch)
 	return err
+}
+
+// DeleteBranchAt deletes the local branch only if it still points at sha,
+// in one step, so a commit made meanwhile is never lost.
+func DeleteBranchAt(ctx context.Context, repo, branch, sha string) error {
+	if _, err := run(ctx, repo, "update-ref", "-d", "refs/heads/"+branch, sha); err != nil {
+		return err
+	}
+	// Unlike branch -D, update-ref leaves the branch's settings; most
+	// branches have none, so git failing to find the section is expected.
+	_, _ = run(ctx, repo, "config", "--remove-section", "branch."+branch)
+	return nil
+}
+
+// SetRef points ref at sha.
+func SetRef(ctx context.Context, repo, ref, sha string) error {
+	_, err := run(ctx, repo, "update-ref", ref, sha)
+	return err
+}
+
+// UntrackedFiles lists the untracked files under paths in dir, ignored
+// ones included. Paths are taken literally, not as patterns.
+func UntrackedFiles(ctx context.Context, dir string, paths []string) ([]string, error) {
+	args := []string{"ls-files", "-z", "--others", "--"}
+	for _, p := range paths {
+		args = append(args, ":(literal)"+p)
+	}
+	out, err := output(ctx, dir, args...)
+	if err != nil {
+		return nil, err
+	}
+	var files []string
+	for _, f := range strings.Split(string(out), "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return files, nil
+}
+
+// UnbranchedCommits counts the commits reachable from dir's HEAD but from no
+// branch, tag or remote-tracking branch, as after commits on a detached HEAD.
+func UnbranchedCommits(ctx context.Context, dir string) (int, error) {
+	out, err := run(ctx, dir, "rev-list", "--count", "HEAD", "--not", "--branches", "--tags", "--remotes")
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(out)
+}
+
+// Snapshot commits the work tree of dir on top of its HEAD and returns the
+// commit: tracked changes, untracked files, and the ignored files named in
+// ignored. The index, HEAD and the files are left as they are.
+func Snapshot(ctx context.Context, dir string, ignored []string, message string) (string, error) {
+	tmp, err := os.MkdirTemp("", "multiroot-snapshot-")
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = os.RemoveAll(tmp) }()
+	env := []string{
+		"GIT_INDEX_FILE=" + filepath.Join(tmp, "index"),
+		"GIT_AUTHOR_NAME=multiroot", "GIT_AUTHOR_EMAIL=multiroot@localhost",
+		"GIT_COMMITTER_NAME=multiroot", "GIT_COMMITTER_EMAIL=multiroot@localhost",
+	}
+	steps := [][]string{{"read-tree", "HEAD"}, {"add", "--all"}}
+	if len(ignored) > 0 {
+		add := []string{"add", "--force", "--"}
+		for _, p := range ignored {
+			add = append(add, ":(literal)"+p)
+		}
+		steps = append(steps, add)
+	}
+	for _, args := range steps {
+		if _, err := outputEnv(ctx, dir, env, args...); err != nil {
+			return "", err
+		}
+	}
+	tree, err := outputEnv(ctx, dir, env, "write-tree")
+	if err != nil {
+		return "", err
+	}
+	sha, err := outputEnv(ctx, dir, env, "commit-tree", "--no-gpg-sign", strings.TrimSpace(string(tree)), "-p", "HEAD", "-m", message)
+	return strings.TrimSpace(string(sha)), err
 }
 
 // Changes are the uncommitted changes of a work tree, one path per file.

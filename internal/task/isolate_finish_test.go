@@ -172,6 +172,7 @@ func TestFinishIsolated_CleanNotesSingularForOneCommit(t *testing.T) {
 func copyEnv(t *testing.T) *isolateEnv {
 	t.Helper()
 	api, web := initRepo(t, "api"), initRepo(t, "web")
+	commitFile(t, api, ".gitignore", ".env\n")
 	writeFile(t, filepath.Join(api, ".env"), "SECRET=1\n")
 	writeFile(t, filepath.Join(api, "config", "a.json"), `{"a":1}`)
 	if err := os.Symlink(".env", filepath.Join(api, "link")); err != nil {
@@ -332,7 +333,12 @@ func TestFinishIsolated_DirtyRefusesAndChangesNothing(t *testing.T) {
 		{"tracked edit", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, "README.md"), "edited\n") }, "README.md"},
 		{"untracked file next to a copied file", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, ".env.local"), "x\n") }, ".env.local"},
 		{"new file in a copied directory", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, "config", "new.json"), "{}") }, "config/new.json"},
-		{"edited copied file", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, ".env"), "SECRET=2\n") }, ".env"},
+		{"edited copied file that git ignores", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, ".env"), "SECRET=2\n") }, ".env"},
+		{"edited copied file in a copied directory", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, "config", "a.json"), "{}") }, "config/a.json"},
+		{"commit on a detached HEAD", func(t *testing.T, wt string) {
+			runGit(t, wt, "checkout", "-q", "--detach")
+			runGit(t, wt, "commit", "-q", "--allow-empty", "-m", "detached")
+		}, "1 commit not on any branch"},
 		{"file name with spaces and quotes", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, oddName), "x\n") }, oddName},
 	}
 	for _, tc := range tests {
@@ -412,6 +418,72 @@ func TestFinishIsolated_DirtyForceRemovesWorktreesAndKeepsBranchWithCommits(t *t
 	assertNote(t, res, keptNote("api", 2))
 	assertTaskGone(t, e)
 	assertTabClosed(t, e.herdr, "w1:t2")
+}
+
+func backupRefs(t *testing.T, repo string) []string {
+	t.Helper()
+	out := runGit(t, repo, "for-each-ref", "--format=%(refname)", "refs/multiroot-backup/")
+	if out == "" {
+		return nil
+	}
+	return strings.Split(out, "\n")
+}
+
+func TestFinishIsolated_ForceSavesWhatItDiscardsUnderABackupRef(t *testing.T) {
+	e := copyEnv(t)
+	wt := e.wt(0)
+	runGit(t, wt, "checkout", "-q", "--detach")
+	commitFile(t, wt, "detached.txt", "on no branch\n")
+	detached := headSHA(t, wt)
+	writeFile(t, filepath.Join(wt, "README.md"), "edited\n")
+	writeFile(t, filepath.Join(wt, "new.txt"), "new\n")
+	writeFile(t, filepath.Join(wt, ".env"), "SECRET=2\n")
+
+	res, err := e.finish(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	refs := backupRefs(t, e.ws.Repos[0].Path)
+	if len(refs) != 1 || !strings.HasPrefix(refs[0], "refs/multiroot-backup/shop/"+finishTaskName+"/") {
+		t.Fatalf("api backup refs = %q, want one under refs/multiroot-backup/shop/%s/", refs, finishTaskName)
+	}
+	ref := refs[0]
+	if got := runGit(t, e.ws.Repos[0].Path, "rev-parse", ref+"^"); got != detached {
+		t.Errorf("backup parent = %s, want the detached commit %s", got, detached)
+	}
+	for path, want := range map[string]string{"README.md": "edited", "new.txt": "new", ".env": "SECRET=2", "detached.txt": "on no branch"} {
+		if got := runGit(t, e.ws.Repos[0].Path, "show", ref+":"+path); got != want {
+			t.Errorf("%s in backup = %q, want %q", path, got, want)
+		}
+	}
+	assertNote(t, res, "saved work from api's worktree as "+ref)
+	if refs := backupRefs(t, e.ws.Repos[1].Path); refs != nil {
+		t.Errorf("web backup refs = %q, want none: it had nothing to lose", refs)
+	}
+	assertCleanedUp(t, e, e.ws.Repos[0], false)
+	assertTaskGone(t, e)
+}
+
+func TestFinishIsolated_ForceSavesDetachedCommitsWithoutChanges(t *testing.T) {
+	e := twoRepoEnv(t)
+	runGit(t, e.wt(1), "checkout", "-q", "--detach")
+	commitN(t, e.wt(1), 1)
+	detached := headSHA(t, e.wt(1))
+
+	res, err := e.finish(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	refs := backupRefs(t, e.ws.Repos[1].Path)
+	if len(refs) != 1 {
+		t.Fatalf("web backup refs = %q, want one", refs)
+	}
+	if got := runGit(t, e.ws.Repos[1].Path, "rev-parse", refs[0]); got != detached {
+		t.Errorf("backup = %s, want the detached commit %s itself", got, detached)
+	}
+	assertNote(t, res, "saved work from web's worktree as "+refs[0])
 }
 
 func TestFinishIsolated_MissingWorktreeDirIsPrunedAndBranchHandledAsUsual(t *testing.T) {

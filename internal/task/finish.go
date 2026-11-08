@@ -23,8 +23,9 @@ type FinishResult struct {
 
 // Finish closes the task's tab, removes an isolated task's worktrees and its
 // branches that have nothing new, and removes the task from state. A working
-// or blocked agent, or uncommitted changes in a worktree, are only finished
-// with force; a branch with commits is always kept.
+// or blocked agent, or uncommitted work in a worktree, are only finished with
+// force, which first saves that work under a backup ref; a branch with
+// commits is always kept.
 func (m *Manager) Finish(ctx context.Context, workspace, name string, force bool) (FinishResult, error) {
 	unlock, err := m.Store.Lock()
 	if err != nil {
@@ -60,6 +61,11 @@ func (m *Manager) Finish(ctx context.Context, workspace, name string, force bool
 			if err := uncommittedError(wts); err != nil {
 				return FinishResult{}, err
 			}
+		}
+		notes, err := backupWorktrees(ctx, *t, wts, m.now())
+		res.Notes = append(res.Notes, notes...)
+		if err != nil {
+			return FinishResult{}, err
 		}
 	}
 
