@@ -121,7 +121,7 @@ herdr relaunches a pane's agent after a restart if a reporter registered a resum
 
 ## Opening a workspace
 
-If the stored herdr `workspace_id` still exists with the workspace's name as its label, focus it. Otherwise `herdr workspace create --cwd <primary_repo> --label <name> --env K=V…`, rename its first tab to `home` (`herdr tab rename <tab_id> home`), store the id.
+If the stored herdr `workspace_id` still exists with the workspace's name as its label, focus it. Otherwise `herdr workspace create --cwd <primary_repo> --label <name> --env K=V…`, rename its first tab to `home` (`herdr tab rename <tab_id> home`), store the id. If the rename or storing the id fails, the new workspace is closed again, so a retry does not leave a second one behind.
 
 ## Finishing a task
 

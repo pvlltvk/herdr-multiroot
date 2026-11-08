@@ -275,6 +275,32 @@ func TestOpen_ClosesNewWorkspace_WhenContextEndsDuringTabRename(t *testing.T) {
 	}
 }
 
+func TestOpen_ClosesNewWorkspace_WhenSavingItsIDFails(t *testing.T) {
+	skipIfRoot(t)
+	f := &fakeHerdr{handlers: createHandlers(t)}
+	m, store := newOpenManager(t, f, shopWorkspace())
+	unlock, err := store.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(store.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(store.dir, 0o700) })
+
+	if _, err := m.Open(context.Background(), "shop"); err == nil {
+		t.Fatal("expected error")
+	}
+	f.assertCalls(t,
+		[]string{"workspace", "create", "--cwd", "/src/shop", "--label", "shop"},
+		[]string{"tab", "rename", "w1:t1", "home"},
+		[]string{"workspace", "close", "w1"},
+	)
+}
+
 func TestOpen_KeepsStoredID_WhenRecreateRenameFails(t *testing.T) {
 	f := &fakeHerdr{handlers: createHandlers(t)}
 	f.handlers["tab rename"] = failWith([]byte(`{"id":"cli:tab:rename","error":{"code":"tab_not_found","message":"tab w1:t1 not found"}}`))

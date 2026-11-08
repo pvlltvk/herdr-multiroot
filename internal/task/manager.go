@@ -82,11 +82,16 @@ func (m *Manager) createWorkspace(ctx context.Context, w workspace.Workspace, fo
 		return "", err
 	}
 	id := created.Workspace.ID
-	if err := m.Herdr.RenameTab(ctx, created.Tab.ID, homeTabLabel); err != nil {
+	// A workspace whose id is not saved would be left open and unknown, and
+	// the next open would create another.
+	closeOnError := func(err error) error {
 		if closeErr := m.Herdr.CloseWorkspace(context.WithoutCancel(ctx), id); closeErr != nil {
 			err = errors.Join(err, fmt.Errorf("close new workspace: %w", closeErr))
 		}
-		return "", err
+		return err
+	}
+	if err := m.Herdr.RenameTab(ctx, created.Tab.ID, homeTabLabel); err != nil {
+		return "", closeOnError(err)
 	}
 	err = m.Store.Update(func(st *State) error {
 		st.Workspaces[w.Name] = WorkspaceState{HerdrWorkspaceID: id}
@@ -98,7 +103,7 @@ func (m *Manager) createWorkspace(ctx context.Context, w workspace.Workspace, fo
 		return nil
 	})
 	if err != nil {
-		return "", err
+		return "", closeOnError(err)
 	}
 	return id, nil
 }
