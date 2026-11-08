@@ -7,8 +7,8 @@ primary repo with the other repos added to its context. herdr tracks every
 agent's status and lets you switch between them; herdr-multiroot adds the groups of repos
 and the task lifecycle.
 
-Status: early. Tasks share the workspace's checkouts; isolated worktrees,
-resume after a herdr restart and the Codex adapter are not there yet.
+Status: early. Resume after a herdr restart and the Codex adapter are not
+there yet.
 
 ## Requirements
 
@@ -115,6 +115,40 @@ name = "web"                    # folder name; needed when basenames clash
 ```
 
 Task state is kept in `$XDG_STATE_HOME/herdr/plugins/multiroot/state.json`.
+
+### herdr sidebar
+
+herdr's sidebar shows a workspace's branch from its first repo only.
+herdr-multiroot reports two extra fields that you can place in the sidebar rows
+of `~/.config/herdr/config.toml` (herdr calls them tokens):
+
+- `$repos`, under a workspace: each repo with its branch, `*` when it has
+  uncommitted changes, e.g. `api main* · web feat/login`;
+- `$task`, under an isolated task's agent: per repo, commits on the task branch
+  and `*` for uncommitted work, e.g. `api +2* · web +1` (hidden while there is
+  nothing).
+
+```toml
+[ui.sidebar.spaces]
+rows = [
+  ["state_icon", "workspace"],
+  ["$repos"],
+]
+
+[ui.sidebar.agents]
+rows = [
+  ["state_icon", "workspace", "tab"],
+  ["agent"],
+  ["$task"],
+]
+```
+
+Rows with nothing to show disappear, so other workspaces show no `$repos`
+row; to keep herdr's branch row for them, add `["branch", "git_status"]` as
+another row (multiroot workspaces then show both). herdr-multiroot
+refreshes the fields when herdr starts, when an agent's status changes, when a
+workspace gets focus, and after `open`, `start` and `finish`;
+`multiroot plugin sidebar` refreshes them by hand.
 
 ### herdr integrations
 

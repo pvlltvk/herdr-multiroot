@@ -103,8 +103,8 @@ func TestSidebarHooks(t *testing.T) {
 	}
 
 	e.git(api, "checkout", "-q", "-b", "feat/hooks")
-	// workspace.focused fires on a change of focus only, and a workspace
-	// created with focus does not fire it, so focus away first.
+	// Focus away and back explicitly: a focus made while a workspace is
+	// being created ran no hook.
 	other, err := e.herdr.CreateWorkspace(t.Context(), herdr.CreateOpts{Cwd: api, Label: "other"})
 	if err != nil {
 		t.Fatal(err)

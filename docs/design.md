@@ -153,6 +153,25 @@ herdr-multiroot shows herdr's statuses as they are: `blocked` (needs input or ap
 
 herdr detects Claude Code and Codex from the screen without any integration installed (verified). herdr's optional integrations (`herdr integration install claude|codex`) make detection more reliable; herdr-multiroot mentions them in the README but does not install them.
 
+## Sidebar tokens
+
+herdr's own `branch` and `git_status` on a workspace row come from the workspace's cwd, the primary repo only. herdr-multiroot reports display-only tokens (source `multiroot`) that the user places in their herdr config; it never edits that config. The README shows the rows:
+
+- `$repos` on every herdr workspace that belongs to a multiroot workspace: each repo in workspace order as `<name> <branch>`, plus `*` when it has uncommitted changes (untracked files count, ignored ones do not), joined with ` · `, e.g. `api main* · web feat/login`. A detached HEAD shows its short id, a branch without commits its name, a missing or non-git repo `<name> ?`.
+- `$task` on the root pane of every isolated task: per repo with something, `+N` commits on the task branch beyond its base (`+?` when the base no longer resolves), `*` for what finish would call uncommitted (changed files, edited copies, commits not on any branch), or `gone` for a missing worktree, e.g. `api +2* · web +1`. A repo with nothing is left out; with nothing at all the token is cleared and herdr hides the row. Shared-checkout tasks get no token.
+
+Both fit herdr's 80 characters: the longest branch is shortened from the left (`…` + its tail, down to 8 characters), then only the names (with `*`) are kept, then the text is cut with `…`.
+
+`multiroot plugin sidebar` refreshes the tokens. It reads the workspace files, the state (without the lock: it changes nothing) and git, matches herdr workspaces by stored id and label as `open` does, and skips a workspace that is not open and a task whose pane is gone. Run by an event hook it refreshes only the event's workspace (`HERDR_WORKSPACE_ID`); run by the startup hook or by hand, every open workspace. Every report of one run carries the same `--seq`, the Unix time in ms when it started, so herdr ignores an older, slower run that finishes later. A failure for one workspace or task does not stop the others; the command then exits 1 and herdr's plugin log has the error.
+
+It runs:
+
+- from the plugin's `[[startup]]` hook, because herdr forgets tokens when its server restarts;
+- from `[[events]]` hooks on `pane.agent_status_changed` (an agent finishing a turn has usually committed or edited) and `workspace.focused`;
+- at the end of `open`, `start` and `finish` (CLI and popup), for their workspace, after the state lock is released, with a 5 s limit; a failure there is ignored, the command already succeeded.
+
+There is no periodic refresh: changes made by hand in a plain shell show up at the next of these.
+
 ## UI (popup pane)
 
 One screen with a tree, not separate screens:
@@ -203,6 +222,17 @@ placement = "popup"
 width = "90%"
 height = "90%"
 command = ["bin/multiroot"]
+
+[[startup]]
+command = ["bin/multiroot", "plugin", "sidebar"]
+
+[[events]]
+on = "pane.agent_status_changed"
+command = ["bin/multiroot", "plugin", "sidebar"]
+
+[[events]]
+on = "workspace.focused"
+command = ["bin/multiroot", "plugin", "sidebar"]
 ```
 
 Build: `[[build]]` takes `command` (argv) and optional `platforms`; it runs only on `herdr plugin install` from GitHub, never on `herdr plugin link`, and gets no herdr env. `scripts/build.sh` downloads the release binary for the current OS/arch matching the manifest `version` into `bin/multiroot`, and falls back to `go build -o bin/multiroot ./cmd/multiroot` when Go is available. For local development (`plugin link`) the developer runs `make build`.
@@ -230,6 +260,8 @@ Facts the implementation relies on (verified on herdr 0.9.5):
 - A newly started agent appears in `agent list` only after a moment; poll briefly instead of treating "no agent yet" as an error.
 - On herdr 0.9.1 all commands above work (`workspace`/`tab` create, rename, list, focus, close; `pane run`/`read`; `agent list`; plugin link, action invoke, popup pane open) except a resume argv in `report-agent-session`.
 - For isolated tests, run herdr with `XDG_CONFIG_HOME`/`XDG_STATE_HOME` pointing to a short temp dir: config, plugins, state and socket all move there.
+- Sidebar tokens: `herdr workspace report-metadata <id> --source <src> [--seq N] --token k=v | --clear-token k` and the same for `pane`; the id must come before the flags. Values over 80 characters are cut without an error. `herdr api snapshot` shows them as `workspaces[].tokens` and `panes[].tokens`. Tokens are gone after a server restart. herdr 0.9.1 has both commands.
+- Hooks: `[[startup]]` runs once after the server restored the session, also after a restart (not on `plugin link`). `[[events]]` hooks get `HERDR_PLUGIN_EVENT` (the event name), `HERDR_PLUGIN_EVENT_JSON` (`{"event":"workspace_focused","data":{...}}`) and `HERDR_WORKSPACE_ID`/`HERDR_TAB_ID`/`HERDR_PANE_ID` of the event; the startup hook gets `HERDR_PLUGIN_EVENT=startup` and the ids of the focused workspace. `workspace.focused` hooks ran for every explicit `workspace focus` a few hundred ms apart, but none for two focus changes made right after `multiroot open` (cause not known; the next hook catches up). An unknown event name links with a warning. Each run is listed by `herdr plugin log list --plugin multiroot`. Same on herdr 0.9.1.
 - herdr ≥ 0.9.5 has its own `herdr worktree create|open|list|remove`. It creates one herdr workspace per worktree of a single repo, which does not fit herdr-multiroot's model (one workspace for a group of repos, one tab per task), so herdr-multiroot keeps its own `git worktree` calls.
 
 ## Agent adapters
@@ -276,6 +308,7 @@ The same binary is the CLI. Outside herdr it uses `herdr` from `PATH` (default s
 - `multiroot ls [--json]` — tasks with status; the table has an `ISOLATED` column, the JSON `isolated` and `branch`.
 - `multiroot finish <workspace> <task> [--force]`
 - `multiroot plugin open-ui` — internal, used by the plugin action.
+- `multiroot plugin sidebar` — internal, used by the plugin's hooks: refreshes the sidebar tokens (see "Sidebar tokens").
 - `multiroot hook claude-session` — internal, Claude `SessionStart` hook: stores the session id and registers the resume command.
 
 ## Project layout
