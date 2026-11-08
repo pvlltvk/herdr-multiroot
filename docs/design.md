@@ -127,9 +127,9 @@ If the stored herdr `workspace_id` still exists with the workspace's name as its
 
 Finish works from the task's state (worktree paths, branch, bases), so a repo dropped from the workspace file does not block it.
 
-1. For each worktree (if isolated), before anything changes: uncommitted files from `git status --porcelain=v1 -z --untracked-files=all`, minus copied files that still equal the source checkout's. Any left → refuse without `--force`, listing up to 10 files per repo. No y/N prompt.
+1. For each worktree (if isolated), before anything changes: uncommitted files from `git status --porcelain=v1 -z --untracked-files=all`, minus copied files that still equal the copy in the repo's checkout from the workspace file. Any left → refuse without `--force`, listing up to 10 files per repo. No y/N prompt. Also before anything changes: each branch's commit and its commits beyond the base (`git rev-list --count <base>..refs/heads/<branch>`, so a same-named tag cannot stand in); a base that no longer resolves keeps the branch (`its base is unknown`).
 2. Close the tab if open (`herdr tab close`).
-3. Remove the worktrees (`git worktree remove --force`, after the check above; a worktree whose directory is gone is pruned). Delete the branch only if it has no commits beyond the base (`git rev-list --count <base>..<branch>`); otherwise keep it and say `kept branch … in <repo> (N commits)`. `--force` discards uncommitted changes but never deletes a branch with commits. Every repo is tried; if one fails, the errors are reported and the task stays so finish can run again.
+3. Remove the worktrees (`git worktree remove --force`, after the check above; a worktree whose directory is gone is pruned). Git runs in the repo's common git dir, so worktrees of a bare repo or a separate git dir work too. Delete the branch only if it had no commits beyond the base and has not moved since step 1 (if it moved, that repo fails and finish can run again); otherwise keep it and say `kept branch … in <repo> (N commits)`. `--force` discards uncommitted changes but never deletes a branch with commits. Every repo is tried; if one fails, the errors are reported and the task stays so finish can run again.
 4. Remove the task from state.
 
 ## Reopening a task
