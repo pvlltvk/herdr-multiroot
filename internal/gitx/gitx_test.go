@@ -1,6 +1,7 @@
 package gitx
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -8,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 func gitInit(t *testing.T) string {
@@ -257,6 +259,31 @@ func TestStatusChanges(t *testing.T) {
 	slices.Sort(got.Untracked)
 	if !slices.Equal(got.Tracked, wantTracked) || !slices.Equal(got.Untracked, wantUntracked) {
 		t.Errorf("StatusChanges = %+v, want tracked %q untracked %q", got, wantTracked, wantUntracked)
+	}
+}
+
+func TestStatusChangesLeavesTheIndexAlone(t *testing.T) {
+	repo := repoIgnoringEnv(t)
+	index := filepath.Join(repo, ".git", "index")
+	before, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(filepath.Join(repo, "tracked.txt"), later, later); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := StatusChanges(context.Background(), repo); err != nil {
+		t.Fatal(err)
+	}
+
+	after, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(before, after) {
+		t.Error("StatusChanges rewrote the index")
 	}
 }
 

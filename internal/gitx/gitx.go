@@ -51,8 +51,10 @@ func TopLevel(ctx context.Context, dir string) (string, error) {
 // such as a hook's sleep can hold open long after git is gone.
 const waitDelay = 500 * time.Millisecond
 
+// command runs git without optional locks: git status would otherwise lock and
+// rewrite the index, failing an agent's git commit in the same repo meanwhile.
 func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-C", dir}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-C", dir}, args...)...)
 	cmd.WaitDelay = waitDelay
 	return cmd
 }
