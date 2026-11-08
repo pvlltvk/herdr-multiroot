@@ -345,6 +345,79 @@ func TestStartIsolated_CreatesCopiedEntries(t *testing.T) {
 	}
 }
 
+// commitSymlink commits name as a symlink to target in repo.
+func commitSymlink(t *testing.T, repo, name, target string) {
+	t.Helper()
+	if err := os.Symlink(target, filepath.Join(repo, name)); err != nil {
+		t.Fatal(err)
+	}
+	runGit(t, repo, "add", name)
+	runGit(t, repo, "commit", "-q", "-m", "add "+name)
+}
+
+func TestStartIsolated_CopyReplacesSymlinksInWorktree(t *testing.T) {
+	outside := t.TempDir()
+	writeFile(t, filepath.Join(outside, "victim.txt"), "outside\n")
+	api := initRepo(t, "api")
+	commitSymlink(t, api, ".env", filepath.Join(outside, "victim.txt"))
+	commitSymlink(t, api, "config", outside)
+	for _, p := range []string{".env", "config"} {
+		if err := os.Remove(filepath.Join(api, p)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	writeFile(t, filepath.Join(api, ".env"), "SECRET=1\n")
+	writeFile(t, filepath.Join(api, "config", "victim.txt"), "from config\n")
+
+	ws := isolateWorkspace(false, api)
+	ws.Repos[0].Copy = []string{".env", "config"}
+	e := newIsolateEnv(t, ws)
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+
+	if got, _ := os.ReadFile(filepath.Join(outside, "victim.txt")); string(got) != "outside\n" {
+		t.Errorf("file outside the worktree = %q, want it untouched", got)
+	}
+	wt := e.worktree("t1", ws.Repos[0])
+	for rel, want := range map[string]string{".env": "SECRET=1\n", "config/victim.txt": "from config\n"} {
+		if got, err := os.ReadFile(filepath.Join(wt, rel)); err != nil || string(got) != want {
+			t.Errorf("%s = %q, %v; want %q", rel, got, err, want)
+		}
+	}
+	for _, rel := range []string{".env", "config"} {
+		if li, err := os.Lstat(filepath.Join(wt, rel)); err != nil || li.Mode()&os.ModeSymlink != 0 {
+			t.Errorf("%s in the worktree: mode %v, %v; want the copy, not the tracked symlink", rel, li.Mode(), err)
+		}
+	}
+}
+
+func TestStartIsolated_CopyKeepsDirectoryModes(t *testing.T) {
+	api := initRepo(t, "api")
+	commitFile(t, api, "secrets/README", "tracked\n")
+	writeFile(t, filepath.Join(api, "secrets", "key"), "k\n")
+	writeFile(t, filepath.Join(api, "secrets", "shared", "team"), "t\n")
+	if err := os.Chmod(filepath.Join(api, "secrets", "shared"), 0o775); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(api, "secrets"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	ws := isolateWorkspace(false, api)
+	ws.Repos[0].Copy = []string{"secrets"}
+	e := newIsolateEnv(t, ws)
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	wt := e.worktree("t1", ws.Repos[0])
+	for rel, want := range map[string]fs.FileMode{"secrets": 0o700, "secrets/shared": 0o775} {
+		if info, err := os.Stat(filepath.Join(wt, rel)); err != nil || info.Mode().Perm() != want {
+			t.Errorf("%s: mode %v, %v; want %v", rel, info.Mode().Perm(), err, want)
+		}
+	}
+}
+
 func TestStartIsolated_BaseResolvesPerRepo(t *testing.T) {
 	api, web := initRepo(t, "api"), initRepo(t, "web")
 	rel := map[string]string{}

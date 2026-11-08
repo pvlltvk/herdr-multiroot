@@ -186,6 +186,29 @@ func TestStartIsolated_RollbackWhenCopyFails(t *testing.T) {
 	r.herdr.assertCalls(t)
 }
 
+func TestStartIsolated_RollbackWhenCopyWouldLeaveWorktree(t *testing.T) {
+	outside := t.TempDir()
+	api, web := initRepo(t, "api"), initRepo(t, "web")
+	commitSymlink(t, web, "config", outside)
+	if err := os.Remove(filepath.Join(web, "config")); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(web, "config", "local.json"), "{}")
+	ws := isolateWorkspace(false, api, web)
+	ws.Repos[1].Copy = []string{"config/local.json"}
+	r := finishRollbackEnv(t, newIsolateEnv(t, ws), api, web, false)
+
+	err := r.start(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "config/local.json") {
+		t.Fatalf("err = %v, want error naming config/local.json", err)
+	}
+	if got := treeListing(t, outside); !reflect.DeepEqual(got, []string{outside}) {
+		t.Errorf("outside directory = %q, want it empty", got)
+	}
+	r.assertNothingLeft(t)
+	r.herdr.assertCalls(t)
+}
+
 func TestStartIsolated_RollbackWhenOpeningWorkspaceFails(t *testing.T) {
 	r := newRollbackEnv(t, false)
 	r.herdr.handlers["workspace create"] = failWith([]byte(`{"id":"cli:workspace:create","error":{"code":"boom","message":"cannot create workspace"}}`))

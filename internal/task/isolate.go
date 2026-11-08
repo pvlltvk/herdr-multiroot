@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
@@ -141,8 +142,18 @@ func (m *Manager) removeEmptyDirs(ws, task string) {
 }
 
 // copyEntries copies the repo's copy entries that exist in the source
-// checkout into the worktree, replacing tracked files there.
-func copyEntries(wt worktree) error {
+// checkout into the worktree, replacing tracked files there. Every write goes
+// through an os.Root, so a tracked symlink cannot lead it out of the worktree.
+func copyEntries(wt worktree) (err error) {
+	root, err := os.OpenRoot(wt.path)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if cerr := root.Close(); err == nil {
+			err = cerr
+		}
+	}()
 	for _, c := range wt.copy {
 		src := filepath.Join(wt.repo, c)
 		if _, err := os.Lstat(src); errors.Is(err, fs.ErrNotExist) {
@@ -150,17 +161,22 @@ func copyEntries(wt worktree) error {
 		} else if err != nil {
 			return err
 		}
-		if err := copyTree(src, filepath.Join(wt.path, c)); err != nil {
+		if err := copyTree(root, src, filepath.Clean(c)); err != nil {
 			return fmt.Errorf("copy %s: %w", c, err)
 		}
 	}
 	return nil
 }
 
-// copyTree copies a file, symlink or directory tree, keeping file modes and
-// symlink targets.
-func copyTree(src, dst string) error {
-	return filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
+// copyTree copies a file, symlink or directory tree to dst in root, keeping
+// modes and symlink targets.
+func copyTree(root *os.Root, src, dst string) error {
+	type dir struct {
+		path string
+		perm fs.FileMode
+	}
+	var dirs []dir
+	err := filepath.WalkDir(src, func(path string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -173,35 +189,71 @@ func copyTree(src, dst string) error {
 		if err != nil {
 			return err
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+		if err := root.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		mode := info.Mode()
+		if !mode.IsDir() && !mode.IsRegular() && mode&fs.ModeSymlink == 0 {
+			return fmt.Errorf("%s is not a file, directory or symlink", path)
+		}
+		if err := removeOtherType(root, target, mode.Type()); err != nil {
 			return err
 		}
 		switch {
-		case d.IsDir():
-			return os.MkdirAll(target, info.Mode().Perm())
-		case info.Mode()&fs.ModeSymlink != 0:
+		case mode.IsDir():
+			// Owner access until the walk is done; the source mode is set after.
+			if err := root.Mkdir(target, 0o700); err != nil && !errors.Is(err, fs.ErrExist) {
+				return err
+			}
+			dirs = append(dirs, dir{target, mode.Perm()})
+			return nil
+		case mode&fs.ModeSymlink != 0:
 			link, err := os.Readlink(path)
 			if err != nil {
 				return err
 			}
-			if err := os.RemoveAll(target); err != nil {
+			if err := root.RemoveAll(target); err != nil {
 				return err
 			}
-			return os.Symlink(link, target)
-		case info.Mode().IsRegular():
-			return copyFile(path, target, info.Mode().Perm())
+			return root.Symlink(link, target)
+		default:
+			return copyFile(root, path, target, mode.Perm())
 		}
-		return fmt.Errorf("%s is not a file, directory or symlink", path)
 	})
+	if err != nil {
+		return err
+	}
+	for _, d := range slices.Backward(dirs) {
+		if err := root.Chmod(d.path, d.perm); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func copyFile(src, dst string, perm fs.FileMode) (err error) {
+// removeOtherType removes what is at path in root unless it is of type typ,
+// so a copy never writes through a symlink or onto a different kind of file.
+func removeOtherType(root *os.Root, path string, typ fs.FileMode) error {
+	info, err := root.Lstat(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if info.Mode().Type() == typ {
+		return nil
+	}
+	return root.RemoveAll(path)
+}
+
+func copyFile(root *os.Root, src, dst string, perm fs.FileMode) (err error) {
 	in, err := os.Open(src)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = in.Close() }()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
+	out, err := root.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
 		return err
 	}
