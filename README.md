@@ -48,11 +48,35 @@ description = "multiroot workspaces"
 
 ## Use
 
-Define a workspace (the first repo is primary: the agent starts there). In herdr,
-press `prefix+w` and pick `+ New workspace…`: the repo of the focused pane is
-filled in, Tab completes paths for more repos, ctrl+d removes one, Enter on an
-empty path (or ctrl+s) saves. `+ Import .code-workspace…` fills the same form from
-a VS Code workspace file. From a shell:
+`prefix+w` opens a tree of your workspaces and their tasks with their live
+status, starting at the workspace you are in:
+
+```
+  infra (3 repos)                    · not open │ shop · 2 repos · open
+> shop (2 repos)                      ● blocked │ api  ~/code/shop-api  main *
+    ├ fix-auth  claude  isolated      ● blocked │ web  ~/code/shop-web  feat/login
+    └ add-cache  codex                   ○ idle │
+```
+
+Beside it (below it in a narrow popup) are the selected row's details: a
+workspace's repos with their branch and `*` for uncommitted changes, or a task's
+branch, directories and the last lines of its agent's screen. Keys:
+
+| Key | |
+|-----|-|
+| `Enter` | open the workspace in herdr, or go to the task's tab |
+| `s` | start a task in the workspace |
+| `n` / `i` | new workspace / import a `.code-workspace` file |
+| `e` | edit the workspace: repos, default agent, isolation; the name only while it has no tasks |
+| `d` | delete the workspace (after y/N; not while it has tasks; its repos are not touched) |
+| `F` | finish the task (after y/N; when it refuses, offers to force it after a backup) |
+| `?` | all keys; `q` or `Esc` closes the popup, agents keep running |
+
+Define a workspace (the first repo is primary: the agent starts there) with `n`:
+the repo of the focused pane is filled in, Tab completes paths for more repos,
+ctrl+d removes one, ctrl+g picks the default agent, ctrl+t whether tasks are
+isolated, and Enter on an empty path (or ctrl+s) saves. `i` fills the same form
+from a VS Code workspace file. From a shell:
 
 ```sh
 multiroot ws add shop ~/code/shop-api ~/code/shop-web
@@ -60,8 +84,8 @@ multiroot ws import ~/code/shop.code-workspace     # or from a VS Code workspace
 multiroot ws list
 ```
 
-Start tasks from herdr with `prefix+w` (pick a workspace, name the task, pick
-an agent, choose whether to isolate it), or from any shell:
+Start tasks from the popup with `s` (name the task, pick an agent, choose
+whether to isolate it), or from any shell:
 
 ```sh
 multiroot start shop fix-auth       # opens tab "fix-auth" in herdr workspace "shop"
@@ -83,11 +107,14 @@ are copied in and its `setup` commands run in the task's tab before the agent
 starts; if setup fails, the agent does not start and the tab shows why. Claude
 asks once per new worktree whether to trust it.
 
-`multiroot finish` on an isolated task removes its worktrees. A branch with
+Closing a task's tab only stops its agent; the task and its worktrees stay, and
+the tree shows it as `closed`. Finish it with `F` in the popup or
+`multiroot finish`. Finishing an isolated task removes its worktrees. A branch with
 commits is kept (finish says so); a branch with nothing new is deleted. Finish
 refuses while a worktree has uncommitted work: changed or new files (copied
 files count once they differ from the original, even when git ignores them) or
-commits on a detached HEAD. `--force` finishes anyway after saving that work as
+commits on a detached HEAD. Forcing it (`--force`, or answering y to the popup's
+second question) finishes anyway after saving that work as
 a commit under `refs/multiroot-backup/<workspace>/<task>/<time>` in the repo
 (`git for-each-ref refs/multiroot-backup` lists them; `git branch <name> <ref>`
 gets one back). It never deletes a branch with commits.

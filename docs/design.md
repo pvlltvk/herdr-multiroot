@@ -176,7 +176,7 @@ All git calls run with `--no-optional-locks`: `git status` would otherwise lock 
 
 ## UI (popup pane)
 
-One screen with a tree, not separate screens:
+One screen with a tree, not separate screens (`internal/ui/tree.go`):
 
 ```
 shop  (2 repos)                    ● blocked
@@ -185,17 +185,22 @@ shop  (2 repos)                    ● blocked
 infra (3 repos)                    · not open
 ```
 
-Right side: details of the selected row — for a workspace, its repos with path existence, current branch and dirty flag; for a task, its dirs, branch, adapter, and the last ~20 lines of the agent pane (`herdr pane read <pane_id> --lines 20`), refreshed every 1–2 s for the selected task only.
+Workspaces are sorted by name (a workspace whose file is gone but that still has tasks shows as `! missing`), tasks most urgent first as in `multiroot ls`. A workspace row shows `· not open`, `○ open` (no tasks) or its most urgent task status. The row of the herdr workspace the popup was opened from (`HERDR_PLUGIN_CONTEXT_JSON` → `workspace_id`) is selected first. Statuses reload every 2 s (`Manager.Overview`); a failed reload keeps the rows and shows the error; the selection follows its row when rows move.
+
+Details of the selected row sit beside the tree when the popup is at least 100 columns wide, below it otherwise (the tree then takes the lines its rows need, up to half): for a workspace, its repos with path, branch, `*` for uncommitted changes or `missing` (`task.RepoStates`, read when the row is selected, not polled); for a task, agent, isolation, status, branch, dirs and the last lines of its root pane (`herdr pane read <pane> --lines 20`), read every second for the selected task only. A closed task shows `tab closed — F to finish`. Everything fits the popup: the tree and the forms scroll with `↑/↓ more` markers.
 
 Keys:
 
-- `Enter` — workspace: open/focus it; task: focus its tab (reopen if closed). Closes the popup.
-- `s` — start a task in the selected workspace.
-- `n` — new workspace (form: name, repos with path completion, default agent, isolate default). Until the tree view exists, the start form offers the same form as `+ New workspace…` / `+ Import .code-workspace…` entries in its workspace list (also when there are no workspaces); the first repo is pre-filled from the focused pane's git root.
+- `Enter` — workspace: open/focus it (`multiroot open`); task with a tab: focus it, after checking the tab is still the task's (`Manager.FocusTask`). Closes the popup. A closed task has nowhere to go (reopening is the next feature).
+- `s` — the start form with the row's workspace chosen and the cursor on the task name; Esc goes back to the tree; a started task closes the popup.
+- `n` — new workspace (form: name, repos with path completion, default agent with ctrl+g, isolate with ctrl+t); the first repo is pre-filled from the focused pane's git root. The start form also keeps its `+ New workspace…` / `+ Import .code-workspace…` entries.
 - `i` — import from `.code-workspace`: parse `folders[].path` (resolve relative to the file) and `folders[].name`; preview; save.
-- `e` — edit workspace; `d` — delete workspace (confirm; refuse while it has tasks).
-- `F` — finish task (see "Finishing a task").
-- `/` — filter; `?` — help; `q`/`Esc` — close the popup (agents keep running).
+- `e` — edit workspace in the same form, keeping what it does not show (`notes`, `env`, per-repo `name`, `copy`, `setup`). The name changes only while the workspace has no tasks; a rename moves the file, then the state entry, then relabels an open herdr workspace (`herdr workspace rename`), undoing the earlier steps when a later one fails so the stored id keeps matching (`Manager.UpdateWorkspace`).
+- `d` — delete workspace after `y/N`; refused while it has tasks, as `ws rm` (`Manager.RemoveWorkspace`, which `ws rm` uses too). An open herdr workspace stays open; its `$repos` token is cleared.
+- `F` — finish task after `y/N` (see "Finishing a task"). When finish refuses (agent busy, uncommitted work) the reasons are shown with `Force: back up uncommitted work and finish? y/N`; the notes (kept branches, backup refs) are shown until a key.
+- `?` — help; `q`/`Esc` — close the popup (agents keep running); `ctrl+c` closes it from any screen except while a start or finish is running.
+
+Every herdr and git call of the tree, the details, the actions and saving a form runs in a `tea.Cmd` with a timeout. The workspace form's checks when a repo is added (local `git rev-parse`, 2 s) run in place. Not built: `/` filter.
 
 ## herdr integration
 
@@ -303,7 +308,7 @@ Custom adapters without code: `[[agents]]` in `config.toml` with `name`, `cmd` (
 
 The same binary is the CLI. Outside herdr it uses `herdr` from `PATH` (default session).
 
-- `multiroot` — the TUI (used by the popup pane).
+- `multiroot` — the tree of workspaces and tasks (used by the popup pane).
 - `multiroot ws list | add <name> <paths...> | import <file.code-workspace> [--name] | rm <name>`
 - `multiroot open <workspace>`
 - `multiroot start <workspace> <task> [--isolate|--no-isolate] [--agent <name>] [--base <ref>] [--no-focus]`
