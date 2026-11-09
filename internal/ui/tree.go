@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -23,6 +24,12 @@ const DefaultRefreshEvery = 2 * time.Second
 // create a herdr workspace.
 const actionTimeout = 30 * time.Second
 
+// finishTimeout bounds a finish, which removes a worktree per repo.
+const finishTimeout = 5 * time.Minute
+
+// FinishFunc finishes a task; *task.Manager's Finish method satisfies it.
+type FinishFunc func(ctx context.Context, workspace, task string, force bool) (task.FinishResult, error)
+
 // OverviewFunc lists the workspaces with their tasks; *task.Manager's
 // Overview method satisfies it.
 type OverviewFunc func(ctx context.Context) ([]task.WorkspaceView, error)
@@ -41,6 +48,7 @@ type TreeOptions struct {
 	FocusTask             func(ctx context.Context, workspace, task string) error
 	UpdateWorkspace       func(ctx context.Context, oldName string, w workspace.Workspace) error
 	RemoveWorkspace       func(ctx context.Context, name string) error
+	Finish                FinishFunc
 
 	// For the start, new and import forms.
 	Agents               []string
@@ -69,6 +77,14 @@ type actionDoneMsg struct {
 	err  error
 	quit bool
 	done string // the notice on success
+}
+
+type finishDoneMsg struct {
+	ws    string
+	name  string
+	force bool
+	res   task.FinishResult
+	err   error
 }
 
 // prompt is a question shown in place of the tree; y runs yes, any other key
@@ -110,6 +126,8 @@ type treeModel struct {
 	screen      subForm // a form shown in place of the tree
 	selectAfter *rowKey // the row to select after the next load
 	prompt      *prompt
+	finishing   bool   // a finish is running; it is not cut short
+	report      string // a finish's outcome, shown until a key
 }
 
 // startScreen runs the start form as one of the tree's screens.
@@ -177,6 +195,8 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.press(msg)
 	case reposMsg, previewMsg, previewTickMsg:
 		return m, m.updateDetails(msg)
+	case finishDoneMsg:
+		return m, m.finished(msg)
 	case actionDoneMsg:
 		m.busy = false
 		if msg.err == nil && msg.quit {
@@ -195,7 +215,7 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // sizes and the form's messages. Its result closes it.
 func (m *treeModel) updateScreen(msg tea.Msg) (tea.Cmd, bool) {
 	switch msg := msg.(type) {
-	case overviewMsg, refreshMsg, reposMsg, previewMsg, previewTickMsg, actionDoneMsg:
+	case overviewMsg, refreshMsg, reposMsg, previewMsg, previewTickMsg, actionDoneMsg, finishDoneMsg:
 		return nil, false
 	case workspaceSavedMsg:
 		m.screen = nil
@@ -367,7 +387,14 @@ func (m *treeModel) setViews(views []task.WorkspaceView) {
 
 func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 	if k.String() == "ctrl+c" {
+		if m.finishing {
+			return nil
+		}
 		return tea.Quit
+	}
+	if m.report != "" {
+		m.report = ""
+		return m.reload()
 	}
 	if m.help {
 		m.help = false
@@ -393,6 +420,8 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 		return m.edit()
 	case "d":
 		return m.remove()
+	case "F":
+		return m.askFinish()
 	case "n":
 		return m.openScreen(newWorkspaceForm(wsFormOptions{Title: "new workspace", Dir: m.opts.Dir, Home: m.opts.Home, Taken: m.takenNames(), Agents: m.opts.Agents, Create: m.opts.Create}))
 	case "i":
@@ -444,6 +473,56 @@ func (m *treeModel) remove() tea.Cmd {
 			return m.run(actionTimeout, "Deleted "+name+".", false, func(ctx context.Context) error { return remove(ctx, name) })
 		},
 	}
+	return nil
+}
+
+// askFinish asks before finishing the selected task, since finishing closes
+// its tab and the agent with it.
+func (m *treeModel) askFinish() tea.Cmd {
+	ts, ok := m.selectedTask()
+	if !ok || m.opts.Finish == nil {
+		return nil
+	}
+	m.prompt = &prompt{
+		text: fmt.Sprintf("Finish %s? y/N", ts.Name),
+		yes:  func() tea.Cmd { return m.finish(ts, false) },
+	}
+	return nil
+}
+
+func (m *treeModel) finish(ts task.TaskStatus, force bool) tea.Cmd {
+	m.busy, m.finishing = true, true
+	finish := m.opts.Finish
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), finishTimeout)
+		defer cancel()
+		res, err := finish(ctx, ts.Workspace, ts.Name, force)
+		return finishDoneMsg{ws: ts.Workspace, name: ts.Name, force: force, res: res, err: err}
+	}
+}
+
+// finished shows a finish's notes or error. A refusal that force overrides
+// is offered once more with force; the task's work is backed up first.
+func (m *treeModel) finished(msg finishDoneMsg) tea.Cmd {
+	m.busy, m.finishing = false, false
+	refused := errors.Is(msg.err, task.ErrUncommitted) || errors.Is(msg.err, task.ErrAgentBusy)
+	if refused && !msg.force {
+		ts := task.TaskStatus{Task: task.Task{Workspace: msg.ws, Name: msg.name}}
+		m.prompt = &prompt{
+			text: fmt.Sprintf("Could not finish %s: %v\n\nForce: back up uncommitted work and finish? y/N", msg.name, msg.err),
+			yes:  func() tea.Cmd { return m.finish(ts, true) },
+		}
+		return nil
+	}
+	if msg.err != nil {
+		m.report = fmt.Sprintf("Could not finish %s: %v", msg.name, msg.err)
+	} else {
+		m.report = "Finished " + msg.name + "."
+		for _, n := range msg.res.Notes {
+			m.report += "\n" + n
+		}
+	}
+	m.report += "\n\nPress any key."
 	return nil
 }
 
@@ -568,6 +647,9 @@ func (m *treeModel) View() tea.View {
 	}
 	if m.prompt != nil {
 		return tea.NewView(m.fitLines("multiroot · workspaces\n\n" + m.prompt.text))
+	}
+	if m.report != "" {
+		return tea.NewView(m.fitLines("multiroot · workspaces\n\n" + m.report))
 	}
 	out := []string{"multiroot · workspaces", ""}
 	tree := m.treeLines()
