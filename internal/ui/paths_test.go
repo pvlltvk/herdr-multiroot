@@ -118,3 +118,22 @@ func TestCompletePath(t *testing.T) {
 		})
 	}
 }
+
+func TestContextWorkspaceID(t *testing.T) {
+	for json, want := range map[string]string{
+		`{"workspace_id":"w3","focused_pane_cwd":"/src"}`: "w3",
+		"":          "",
+		"{not json": "",
+		`{}`:        "",
+	} {
+		got := ContextWorkspaceID(func(k string) string {
+			if k == "HERDR_PLUGIN_CONTEXT_JSON" {
+				return json
+			}
+			return ""
+		})
+		if got != want {
+			t.Errorf("ContextWorkspaceID(%q) = %q, want %q", json, got, want)
+		}
+	}
+}

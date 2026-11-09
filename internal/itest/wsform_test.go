@@ -18,8 +18,8 @@ import (
 
 // TestPluginWorkspaceCreate drives the popup UI in a regular pane (popups
 // cannot be read through the CLI) with the plugin context herdr gives popup
-// panes, as the user would: create a workspace from the focused repo, then
-// start a task in it.
+// panes, as the user would: create a workspace from the focused repo in the
+// tree, then start a task in it.
 func TestPluginWorkspaceCreate(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -69,11 +69,11 @@ func TestPluginWorkspaceCreate(t *testing.T) {
 		}
 	}
 
-	waitFor("the create entries", "+ New workspace…", "+ Import .code-workspace…")
-	e.herdrCmd("pane", "send-keys", pane, "enter")
+	waitFor("the empty tree", "No workspaces yet")
+	e.herdrCmd("pane", "send-text", pane, "n")
 	waitFor("the pre-filled workspace form", "multiroot · new workspace", "1. ", "✓")
 	e.herdrCmd("pane", "send-keys", pane, "ctrl+s")
-	waitFor("the start form with the new workspace", "start a task", "api (1 repos)")
+	waitFor("the tree with the new workspace", "> api (1 repo)")
 
 	w, err := workspace.NewStore(e.workspacesDir()).Get("api")
 	if err != nil {
@@ -83,6 +83,8 @@ func TestPluginWorkspaceCreate(t *testing.T) {
 		t.Fatalf("saved repos = %+v (primary dir %q, %v), want only %s", w.Repos, dir, err, api)
 	}
 
+	e.herdrCmd("pane", "send-text", pane, "s")
+	waitFor("the start form", "start a task")
 	e.herdrCmd("pane", "send-text", pane, "t1")
 	e.herdrCmd("pane", "send-keys", pane, "enter")
 	e.herdrCmd("pane", "send-keys", pane, "enter")

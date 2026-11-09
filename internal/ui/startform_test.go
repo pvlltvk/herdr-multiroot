@@ -220,8 +220,8 @@ func TestStartFormEscCancels(t *testing.T) {
 	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
 	m.Init()
 	_, cmd := m.Update(press("esc"))
-	if !isQuit(cmd) {
-		t.Fatal("esc should close the form")
+	if _, back := msgOf(cmd).(formBackMsg); !back {
+		t.Fatal("esc should go back to the tree")
 	}
 	if r.count() != 0 {
 		t.Error("esc must not start a task")

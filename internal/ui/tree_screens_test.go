@@ -41,14 +41,18 @@ func TestTreeStartsATaskInTheSelectedWorkspace(t *testing.T) {
 				m.Update(press("j"))
 			}
 
-			m.Update(press("s"))
+			_, cmd := m.Update(press("s"))
 
 			sf, ok := m.screen.(*startScreen)
 			if !ok {
 				t.Fatalf("screen = %T, want the start form:\n%s", m.screen, view(m))
 			}
+			pump(sf.startForm, cmd)
 			if sf.ws != "shop" {
 				t.Errorf("start form workspace = %q, want shop", sf.ws)
+			}
+			if got := sf.form.GetFocusedField().GetKey(); got != "task" {
+				t.Errorf("focused field = %q, want the task name, since the workspace is chosen", got)
 			}
 			if !strings.Contains(view(m), "start a task") {
 				t.Errorf("start form not shown:\n%s", view(m))

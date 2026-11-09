@@ -40,29 +40,35 @@ func isTerminal(f *os.File) bool {
 	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
-// runUI shows the start form; it is what herdr's popup pane runs.
+// runUI shows the tree of workspaces and tasks; it is what herdr's popup
+// pane runs.
 func runUI(_ *cobra.Command) error {
 	a, err := newApp()
 	if err != nil {
 		return err
 	}
-	list, err := a.workspaces.List()
+	m, err := a.manager()
 	if err != nil {
 		return err
 	}
 	home, _ := os.UserHomeDir()
-	return ui.RunStartForm(ui.StartFormOptions{
-		Workspaces: list,
-		Agents:     slices.Sorted(maps.Keys(adapter.Builtin())),
-		Create:     a.workspaces.Create,
-		Dir:        ui.ContextDir(os.Getenv, os.Getwd),
-		Home:       home,
-		Start: func(ctx context.Context, o task.StartOpts) (task.StartResult, error) {
-			m, err := a.manager()
-			if err != nil {
-				return task.StartResult{}, err
-			}
-			return m.Start(ctx, o)
+	return ui.RunTree(ui.TreeOptions{
+		Overview:              m.Overview,
+		FocusedHerdrWorkspace: ui.ContextWorkspaceID(os.Getenv),
+		RepoStates:            task.RepoStates,
+		ReadPane:              m.Herdr.ReadPane,
+		OpenWorkspace: func(ctx context.Context, name string) error {
+			_, err := m.Open(ctx, name)
+			return err
 		},
+		FocusTask:       m.FocusTask,
+		UpdateWorkspace: m.UpdateWorkspace,
+		RemoveWorkspace: m.RemoveWorkspace,
+		Finish:          m.Finish,
+		Agents:          slices.Sorted(maps.Keys(adapter.Builtin())),
+		Start:           m.Start,
+		Create:          a.workspaces.Create,
+		Dir:             ui.ContextDir(os.Getenv, os.Getwd),
+		Home:            home,
 	})
 }

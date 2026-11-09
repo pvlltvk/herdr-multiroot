@@ -27,6 +27,18 @@ func ContextDir(getenv func(string) string, getwd func() (string, error)) string
 	return dir
 }
 
+// ContextWorkspaceID returns the herdr workspace the plugin pane was opened
+// from, or "" when herdr did not say.
+func ContextWorkspaceID(getenv func(string) string) string {
+	var ctx struct {
+		WorkspaceID string `json:"workspace_id"`
+	}
+	if json.Unmarshal([]byte(getenv("HERDR_PLUGIN_CONTEXT_JSON")), &ctx) != nil {
+		return ""
+	}
+	return ctx.WorkspaceID
+}
+
 // resolvePath turns what the user typed into a clean absolute path: ~ is
 // home, a relative path is relative to base.
 func resolvePath(input, base, home string) string {

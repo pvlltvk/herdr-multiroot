@@ -310,7 +310,6 @@ func (m *treeModel) start() tea.Cmd {
 		Dir:             m.opts.Dir,
 		Home:            m.opts.Home,
 		Workspace:       v.Workspace.Name,
-		Embedded:        true,
 	})})
 }
 

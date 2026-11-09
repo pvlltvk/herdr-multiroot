@@ -38,9 +38,6 @@ type StartFormOptions struct {
 	Dir             string     // the focused pane's directory
 	Home            string
 	Workspace       string // selected first
-	// Embedded means the form runs inside the tree: leaving it goes back
-	// there instead of closing the popup.
-	Embedded bool
 }
 
 // Select values for the create entries; workspace names are slugs, so they
@@ -56,12 +53,6 @@ type subForm interface {
 	Init() tea.Cmd
 	Update(tea.Msg) tea.Cmd
 	View() string
-}
-
-// RunStartForm shows the start form until the task starts or the user leaves.
-func RunStartForm(o StartFormOptions) error {
-	_, err := tea.NewProgram(newStartForm(o)).Run()
-	return err
 }
 
 type phase int
@@ -168,7 +159,11 @@ func (m *startForm) checkTaskName(name string) error {
 	return workspace.ValidName(name)
 }
 
+// Init starts on the task name when the workspace was chosen already.
 func (m *startForm) Init() tea.Cmd {
+	if m.opts.Workspace != "" {
+		return tea.Batch(m.form.Init(), m.form.NextField())
+	}
 	return m.form.Init()
 }
 
@@ -227,8 +222,11 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.sub.Update(msg)
 	case phaseForm:
 		k, isKey := msg.(tea.KeyPressMsg)
-		if isKey && (k.Code == tea.KeyEscape || k.String() == "ctrl+c") {
-			return m, m.leave()
+		if isKey && k.String() == "ctrl+c" {
+			return m, tea.Quit
+		}
+		if isKey && k.Code == tea.KeyEscape {
+			return m, goBack
 		}
 		if isKey {
 			m.movingBack = k.String() == "shift+tab"
@@ -249,7 +247,7 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.submit()
 		case huh.StateAborted:
-			return m, m.leave()
+			return m, goBack
 		}
 		return m, cmd
 	case phaseStarting:
@@ -280,13 +278,8 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
-// leave closes the popup, or goes back to the tree the form runs in.
-func (m *startForm) leave() tea.Cmd {
-	if m.opts.Embedded {
-		return func() tea.Msg { return formBackMsg{} }
-	}
-	return tea.Quit
-}
+// goBack leaves the form for the tree it runs in.
+func goBack() tea.Msg { return formBackMsg{} }
 
 // busy reports a start that must not be cut short: until it has timed out
 // and is cancelling, leaving could stop it halfway.

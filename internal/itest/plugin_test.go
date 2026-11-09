@@ -97,8 +97,8 @@ func TestPlugin(t *testing.T) {
 	})
 }
 
-// Popups cannot be read through the CLI, so the form is checked in a regular
-// pane, which gets the same environment as plugin panes.
+// Popups cannot be read through the CLI, so the tree and the start form are
+// checked in a regular pane, which gets the same environment as plugin panes.
 func TestPluginForm(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
@@ -114,9 +114,14 @@ func TestPluginForm(t *testing.T) {
 		t.Fatal(err)
 	}
 	var screen string
-	eventually(t, 10*time.Second, "the start form to list shop", func() bool {
+	eventually(t, 10*time.Second, "the tree to list shop", func() bool {
 		screen, err = e.herdr.ReadPane(ctx, ws.RootPane.ID, 40)
 		return err == nil && strings.Contains(screen, "shop (2 repos)")
+	})
+	e.herdrCmd("pane", "send-text", ws.RootPane.ID, "s")
+	eventually(t, 10*time.Second, "the start form", func() bool {
+		screen, err = e.herdr.ReadPane(ctx, ws.RootPane.ID, 40)
+		return err == nil && strings.Contains(screen, "start a task")
 	})
 	if !strings.Contains(screen, "Task name") {
 		t.Errorf("form lacks the task name field:\n%s", screen)
