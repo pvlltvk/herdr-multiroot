@@ -125,7 +125,7 @@ If the stored herdr `workspace_id` still exists with the workspace's name as its
 
 ## Finishing a task
 
-Finish works from the task's state (worktree paths, branch, bases), so a repo dropped from the workspace file does not block it.
+Finish works from the task's state (worktree paths, branch, bases), so a repo dropped from the workspace file does not block it. Nor does a repo whose checkout is gone along with the task's worktree: finish forgets that worktree and names the branch to delete there by hand, and `$task` shows the repo as `gone`.
 
 1. For each worktree (if isolated), before anything changes: uncommitted files from `git status --porcelain=v1 -z --untracked-files=all` outside the `copy` entries, plus the files under the `copy` entries (`git ls-files --others`, ignored ones included, since copies such as `.env` are usually ignored) that differ from the copy in the repo's checkout from the workspace file; and commits reachable only from the worktree's HEAD (`git rev-list HEAD --not --branches --tags --remotes`, as after commits on a detached HEAD). Any of these → refuse without `--force`, listing up to 10 files per repo. With `--force`, first save them, as Worktrunk's `wt remove --force` does: a commit on top of HEAD holding the work tree (a temporary index: tracked changes, untracked files, and the changed copies) at `refs/multiroot-backup/<ws>/<task>/<UTC time>`, or HEAD itself when only commits are at stake; finish names each ref. No y/N prompt. Also before anything changes: each branch's commit and its commits beyond the base (`git rev-list --count <base>..refs/heads/<branch>`, so a same-named tag cannot stand in); a base that no longer resolves keeps the branch (`its base is unknown`).
 2. Close the tab if open (`herdr tab close`).

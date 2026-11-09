@@ -63,7 +63,7 @@ func (m *Manager) inspectWorktrees(ctx context.Context, t Task) ([]taskWorktree,
 			}
 		case !errors.Is(err, fs.ErrNotExist):
 			return nil, nil, fmt.Errorf("%s: %w", wt.name, err)
-		case known:
+		case known && repoDirExists(r):
 			if wt.git, err = r.Dir(); err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", wt.name, err)
 			}
@@ -78,6 +78,17 @@ func (m *Manager) inspectWorktrees(ctx context.Context, t Task) ([]taskWorktree,
 		wts = append(wts, wt)
 	}
 	return wts, notes, nil
+}
+
+// repoDirExists reports false only when the repo's directory is known to be
+// gone; any other failure is left for the git commands to report.
+func repoDirExists(r workspace.Repo) bool {
+	dir, err := r.Dir()
+	if err != nil {
+		return true
+	}
+	_, err = os.Stat(dir)
+	return !errors.Is(err, fs.ErrNotExist)
 }
 
 // inspectBranch records the task branch's commit and how many commits it

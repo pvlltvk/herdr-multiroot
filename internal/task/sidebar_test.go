@@ -262,6 +262,22 @@ func TestRefreshSidebar_UnknownBaseAndMissingWorktree(t *testing.T) {
 	)
 }
 
+func TestRefreshSidebar_MissingWorktreeAndCheckout(t *testing.T) {
+	e := newSidebarEnv(t, isolateWorkspace(false, initRepo(t, "api"), initRepo(t, "web")))
+	for _, dir := range []string{e.wt(1), e.ws.Repos[1].Path} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	e.refresh(t, "")
+
+	assertReports(t, e.herdr,
+		reposReport("w1", "api main · web ?"),
+		taskReport("w1:p2", "web gone"),
+	)
+}
+
 func TestRefreshSidebar_SkipsSharedTasksAndClosedTabs(t *testing.T) {
 	e := newIsolateEnv(t, isolateWorkspace(false, initRepo(t, "api")))
 	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "shared"}); err != nil {

@@ -520,6 +520,25 @@ func TestFinishIsolated_MissingWorktreeDirWithoutCommitsDeletesBranch(t *testing
 	assertTaskGone(t, e)
 }
 
+func TestFinishIsolated_MissingWorktreeDirAndCheckoutAreForgotten(t *testing.T) {
+	e := twoRepoEnv(t)
+	for _, dir := range []string{e.wt(1), e.ws.Repos[1].Path} {
+		if err := os.RemoveAll(dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	res, err := e.finish(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertCleanedUp(t, e, e.ws.Repos[0], false)
+	assertTaskDirGone(t, e)
+	assertNote(t, res, "could not find the repo of web; delete branch multiroot/shop/"+finishTaskName+" there by hand if it is not needed")
+	assertTaskGone(t, e)
+}
+
 func TestFinishIsolated_RemovedRepoIsStillCleanedUp(t *testing.T) {
 	e := twoRepoEnv(t)
 	commitN(t, e.wt(1), 2)
