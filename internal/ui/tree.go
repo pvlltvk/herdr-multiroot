@@ -10,6 +10,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/task"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
 // loadTimeout bounds one load of the tree's workspaces and statuses.
@@ -38,6 +39,15 @@ type TreeOptions struct {
 	PreviewEvery          time.Duration
 	OpenWorkspace         func(ctx context.Context, name string) error
 	FocusTask             func(ctx context.Context, workspace, task string) error
+
+	// For the start, new and import forms.
+	Agents               []string
+	Start                StartFunc
+	StartTimeout         time.Duration
+	IsolatedStartTimeout time.Duration
+	Create               CreateFunc
+	Dir                  string // the focused pane's directory
+	Home                 string
 }
 
 // RunTree shows the tree until the user leaves it.
@@ -86,7 +96,20 @@ type treeModel struct {
 	details details
 	busy    bool   // an action is running
 	notice  string // the outcome of the last action, until the next key
+
+	screen      subForm // a form shown in place of the tree
+	selectAfter *rowKey // the row to select after the next load
 }
+
+// startScreen runs the start form as one of the tree's screens.
+type startScreen struct{ *startForm }
+
+func (s *startScreen) Update(msg tea.Msg) tea.Cmd {
+	_, cmd := s.startForm.Update(msg)
+	return cmd
+}
+
+func (s *startScreen) View() string { return s.startForm.View().Content }
 
 func newTree(o TreeOptions) *treeModel {
 	if o.RefreshEvery == 0 {
@@ -123,6 +146,11 @@ func (m *treeModel) load() tea.Cmd {
 }
 
 func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if m.screen != nil {
+		if cmd, handled := m.updateScreen(msg); handled {
+			return m, cmd
+		}
+	}
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -150,6 +178,80 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.reload()
 	}
 	return m, nil
+}
+
+// updateScreen gives the open form what is not the tree's own: keys, window
+// sizes and the form's messages. Its result closes it.
+func (m *treeModel) updateScreen(msg tea.Msg) (tea.Cmd, bool) {
+	switch msg := msg.(type) {
+	case overviewMsg, refreshMsg, reposMsg, previewMsg, previewTickMsg, actionDoneMsg:
+		return nil, false
+	case workspaceSavedMsg:
+		m.screen = nil
+		m.selectAfter = &rowKey{ws: msg.w.Name}
+		return m.reload(), true
+	case formBackMsg:
+		m.screen = nil
+		return m.reload(), true
+	case tea.KeyPressMsg:
+		if msg.String() == "ctrl+c" {
+			if s, ok := m.screen.(*startScreen); !ok || !s.busy() {
+				return tea.Quit, true
+			}
+		}
+	case tea.WindowSizeMsg:
+		m.width, m.height = msg.Width, msg.Height
+		m.scroll()
+	}
+	return m.screen.Update(msg), true
+}
+
+func (m *treeModel) openScreen(s subForm) tea.Cmd {
+	m.screen = s
+	return s.Init()
+}
+
+func (m *treeModel) workspaces() []workspace.Workspace {
+	var list []workspace.Workspace
+	for _, v := range m.views {
+		if !v.Missing {
+			list = append(list, v.Workspace)
+		}
+	}
+	return list
+}
+
+func (m *treeModel) takenNames() []string {
+	var names []string
+	for _, v := range m.views {
+		names = append(names, v.Workspace.Name)
+	}
+	return names
+}
+
+// start opens the start form for the selected row's workspace.
+func (m *treeModel) start() tea.Cmd {
+	if len(m.workspaces()) == 0 {
+		m.setNotice("Create a workspace first: n, or i to import one.")
+		return nil
+	}
+	v := m.views[m.rows[m.cursor].ws]
+	if v.Missing {
+		m.setNotice("The workspace file of " + v.Workspace.Name + " is gone; finish its tasks.")
+		return nil
+	}
+	return m.openScreen(&startScreen{newStartForm(StartFormOptions{
+		Workspaces:      m.workspaces(),
+		Agents:          m.opts.Agents,
+		Start:           m.opts.Start,
+		Timeout:         m.opts.StartTimeout,
+		IsolatedTimeout: m.opts.IsolatedStartTimeout,
+		Create:          m.opts.Create,
+		Dir:             m.opts.Dir,
+		Home:            m.opts.Home,
+		Workspace:       v.Workspace.Name,
+		Embedded:        true,
+	})})
 }
 
 func (m *treeModel) setOverview(msg overviewMsg) tea.Cmd {
@@ -208,6 +310,9 @@ func (m *treeModel) setViews(views []task.WorkspaceView) {
 			}
 		}
 	}
+	if m.selectAfter != nil {
+		was, m.selectAfter = m.selectAfter, nil
+	}
 	if was != nil {
 		for i, r := range m.rows {
 			if m.key(r) == *was {
@@ -235,6 +340,12 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 	switch k.String() {
 	case "enter":
 		return m.enter()
+	case "s":
+		return m.start()
+	case "n":
+		return m.openScreen(newWorkspaceForm(wsFormOptions{Title: "new workspace", Dir: m.opts.Dir, Home: m.opts.Home, Taken: m.takenNames(), Create: m.opts.Create}))
+	case "i":
+		return m.openScreen(newImportForm(importFormOptions{Dir: m.opts.Dir, Home: m.opts.Home, Taken: m.takenNames(), Create: m.opts.Create}))
 	case "q", "esc":
 		return tea.Quit
 	case "?":
@@ -368,6 +479,9 @@ func (m *treeModel) scroll() {
 }
 
 func (m *treeModel) View() tea.View {
+	if m.screen != nil {
+		return tea.NewView(m.fitLines(m.screen.View()))
+	}
 	if m.help {
 		return tea.NewView(m.fitLines(helpText))
 	}

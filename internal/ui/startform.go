@@ -37,6 +37,10 @@ type StartFormOptions struct {
 	Create          CreateFunc // saves a workspace made in the popup
 	Dir             string     // the focused pane's directory
 	Home            string
+	Workspace       string // selected first
+	// Embedded means the form runs inside the tree: leaving it goes back
+	// there instead of closing the popup.
+	Embedded bool
 }
 
 // Select values for the create entries; workspace names are slugs, so they
@@ -107,7 +111,7 @@ func newStartForm(o StartFormOptions) *startForm {
 	if o.IsolatedTimeout == 0 {
 		o.IsolatedTimeout = DefaultIsolatedStartTimeout
 	}
-	m := &startForm{opts: o, spinner: spinner.New(), phase: phaseForm}
+	m := &startForm{opts: o, spinner: spinner.New(), phase: phaseForm, ws: o.Workspace}
 	m.buildForm()
 	return m
 }
@@ -224,7 +228,7 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case phaseForm:
 		k, isKey := msg.(tea.KeyPressMsg)
 		if isKey && (k.Code == tea.KeyEscape || k.String() == "ctrl+c") {
-			return m, tea.Quit
+			return m, m.leave()
 		}
 		if isKey {
 			m.movingBack = k.String() == "shift+tab"
@@ -245,7 +249,7 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, m.submit()
 		case huh.StateAborted:
-			return m, tea.Quit
+			return m, m.leave()
 		}
 		return m, cmd
 	case phaseStarting:
@@ -274,6 +278,20 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// leave closes the popup, or goes back to the tree the form runs in.
+func (m *startForm) leave() tea.Cmd {
+	if m.opts.Embedded {
+		return func() tea.Msg { return formBackMsg{} }
+	}
+	return tea.Quit
+}
+
+// busy reports a start that must not be cut short: until it has timed out
+// and is cancelling, leaving could stop it halfway.
+func (m *startForm) busy() bool {
+	return m.phase == phaseStarting && !m.cancelling
 }
 
 // submit starts the task in the background so the UI keeps responding; the
