@@ -32,14 +32,18 @@ func (m *Manager) Status(ctx context.Context) ([]TaskStatus, error) {
 	if err != nil {
 		return nil, err
 	}
-	slices.SortFunc(out, func(a, b TaskStatus) int {
-		return cmp.Or(
-			cmp.Compare(statusRank(a.Status), statusRank(b.Status)),
-			cmp.Compare(a.Workspace, b.Workspace),
-			cmp.Compare(a.Name, b.Name),
-		)
-	})
+	slices.SortFunc(out, byUrgency)
 	return out, nil
+}
+
+// byUrgency orders task statuses most urgent first, then by workspace and
+// task name.
+func byUrgency(a, b TaskStatus) int {
+	return cmp.Or(
+		cmp.Compare(statusRank(a.Status), statusRank(b.Status)),
+		cmp.Compare(a.Workspace, b.Workspace),
+		cmp.Compare(a.Name, b.Name),
+	)
 }
 
 // liveStatuses looks up the live status of each task in herdr, in the order

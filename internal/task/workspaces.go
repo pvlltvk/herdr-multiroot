@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 
-	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
@@ -54,7 +52,7 @@ func (m *Manager) clearReposToken(ctx context.Context, name, id string) {
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), sidebarTimeout)
 	defer cancel()
 	listed, err := m.Herdr.ListWorkspaces(ctx)
-	if err != nil || !slices.ContainsFunc(listed, func(l herdr.Workspace) bool { return ownedBy(l, name, id) }) {
+	if err != nil || !isOwned(listed, name, id) {
 		return
 	}
 	_ = m.Herdr.ReportWorkspaceToken(ctx, id, sidebarSource, m.now().UnixMilli(), "repos", "")
@@ -132,7 +130,7 @@ func (m *Manager) relabel(ctx context.Context, oldName, newName, id string) erro
 	if err != nil {
 		return err
 	}
-	if !slices.ContainsFunc(listed, func(l herdr.Workspace) bool { return ownedBy(l, oldName, id) }) {
+	if !isOwned(listed, oldName, id) {
 		return nil
 	}
 	return m.Herdr.RenameWorkspace(ctx, id, newName)
