@@ -15,6 +15,9 @@ import (
 // loadTimeout bounds one load of the tree's workspaces and statuses.
 const loadTimeout = 5 * time.Second
 
+// DefaultRefreshEvery is how long the tree waits after a load before the next.
+const DefaultRefreshEvery = 2 * time.Second
+
 // OverviewFunc lists the workspaces with their tasks; *task.Manager's
 // Overview method satisfies it.
 type OverviewFunc func(ctx context.Context) ([]task.WorkspaceView, error)
@@ -25,6 +28,7 @@ type TreeOptions struct {
 	// FocusedHerdrWorkspace is the herdr workspace the popup was opened
 	// from; its row is selected first.
 	FocusedHerdrWorkspace string
+	RefreshEvery          time.Duration
 }
 
 // RunTree shows the tree until the user leaves it.
@@ -37,6 +41,10 @@ type overviewMsg struct {
 	views []task.WorkspaceView
 	err   error
 }
+
+// refreshMsg asks for the next load. Only the one scheduled after the latest
+// load counts, so reloads after actions do not start a second refresh loop.
+type refreshMsg struct{ gen int }
 
 // treeRow is a workspace (task < 0) or one of its tasks.
 type treeRow struct {
@@ -54,13 +62,30 @@ type treeModel struct {
 	loaded bool
 	help   bool
 	err    error
+
+	loading bool // a load is running
+	pending bool // reload once the running load is done
+	gen     int  // counts finished loads
 }
 
 func newTree(o TreeOptions) *treeModel {
+	if o.RefreshEvery == 0 {
+		o.RefreshEvery = DefaultRefreshEvery
+	}
 	return &treeModel{opts: o, width: 80, height: 24}
 }
 
 func (m *treeModel) Init() tea.Cmd {
+	return m.reload()
+}
+
+// reload loads the tree now, or right after the load that is running.
+func (m *treeModel) reload() tea.Cmd {
+	if m.loading {
+		m.pending = true
+		return nil
+	}
+	m.loading = true
 	return m.load()
 }
 
@@ -80,20 +105,53 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.scroll()
 	case overviewMsg:
-		m.setOverview(msg)
+		return m, m.setOverview(msg)
+	case refreshMsg:
+		if msg.gen != m.gen || m.loading {
+			return m, nil
+		}
+		return m, m.reload()
 	case tea.KeyPressMsg:
-		return m, m.key(msg)
+		return m, m.press(msg)
 	}
 	return m, nil
 }
 
-func (m *treeModel) setOverview(msg overviewMsg) {
+func (m *treeModel) setOverview(msg overviewMsg) tea.Cmd {
+	m.loading = false
+	m.gen++
 	m.err = msg.err
-	if msg.err != nil {
-		return
+	if msg.err == nil {
+		m.setViews(msg.views)
 	}
+	if m.pending {
+		m.pending = false
+		return m.reload()
+	}
+	gen := m.gen
+	return tea.Tick(m.opts.RefreshEvery, func(time.Time) tea.Msg { return refreshMsg{gen: gen} })
+}
+
+// rowKey names a row so the selection can follow it when rows move.
+type rowKey struct{ ws, task string }
+
+func (m *treeModel) key(r treeRow) rowKey {
+	v := m.views[r.ws]
+	k := rowKey{ws: v.Workspace.Name}
+	if r.task >= 0 {
+		k.task = v.Tasks[r.task].Name
+	}
+	return k
+}
+
+func (m *treeModel) setViews(views []task.WorkspaceView) {
 	first := !m.loaded
-	m.views = msg.views
+	var was *rowKey
+	if !first && m.cursor < len(m.rows) {
+		k := m.key(m.rows[m.cursor])
+		was = &k
+	}
+	m.views = views
 	m.loaded = true
 	m.rows = m.rows[:0]
 	for i, v := range m.views {
@@ -112,11 +170,19 @@ func (m *treeModel) setOverview(msg overviewMsg) {
 			}
 		}
 	}
+	if was != nil {
+		for i, r := range m.rows {
+			if m.key(r) == *was {
+				m.cursor = i
+				break
+			}
+		}
+	}
 	m.cursor = min(m.cursor, max(len(m.rows)-1, 0))
 	m.scroll()
 }
 
-func (m *treeModel) key(k tea.KeyPressMsg) tea.Cmd {
+func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 	if k.String() == "ctrl+c" {
 		return tea.Quit
 	}
