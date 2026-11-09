@@ -40,6 +40,7 @@ type TreeOptions struct {
 	OpenWorkspace         func(ctx context.Context, name string) error
 	FocusTask             func(ctx context.Context, workspace, task string) error
 	UpdateWorkspace       func(ctx context.Context, oldName string, w workspace.Workspace) error
+	RemoveWorkspace       func(ctx context.Context, name string) error
 
 	// For the start, new and import forms.
 	Agents               []string
@@ -67,6 +68,14 @@ type overviewMsg struct {
 type actionDoneMsg struct {
 	err  error
 	quit bool
+	done string // the notice on success
+}
+
+// prompt is a question shown in place of the tree; y runs yes, any other key
+// drops it.
+type prompt struct {
+	text string
+	yes  func() tea.Cmd
 }
 
 // refreshMsg asks for the next load. Only the one scheduled after the latest
@@ -100,6 +109,7 @@ type treeModel struct {
 
 	screen      subForm // a form shown in place of the tree
 	selectAfter *rowKey // the row to select after the next load
+	prompt      *prompt
 }
 
 // startScreen runs the start form as one of the tree's screens.
@@ -172,7 +182,7 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err == nil && msg.quit {
 			return m, tea.Quit
 		}
-		m.setNotice("")
+		m.setNotice(msg.done)
 		if msg.err != nil {
 			m.setNotice("! " + msg.err.Error())
 		}
@@ -363,6 +373,13 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 		m.help = false
 		return nil
 	}
+	if p := m.prompt; p != nil {
+		m.prompt = nil
+		if k.String() == "y" || k.String() == "Y" {
+			return p.yes()
+		}
+		return nil
+	}
 	m.setNotice("")
 	if m.busy {
 		return nil
@@ -374,6 +391,8 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 		return m.start()
 	case "e":
 		return m.edit()
+	case "d":
+		return m.remove()
 	case "n":
 		return m.openScreen(newWorkspaceForm(wsFormOptions{Title: "new workspace", Dir: m.opts.Dir, Home: m.opts.Home, Taken: m.takenNames(), Agents: m.opts.Agents, Create: m.opts.Create}))
 	case "i":
@@ -393,6 +412,39 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 func (m *treeModel) setNotice(s string) {
 	m.notice = s
 	m.scroll()
+}
+
+// run runs an action in the background; its outcome arrives as
+// actionDoneMsg.
+func (m *treeModel) run(timeout time.Duration, done string, quit bool, action func(ctx context.Context) error) tea.Cmd {
+	m.busy = true
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		defer cancel()
+		return actionDoneMsg{err: action(ctx), quit: quit, done: done}
+	}
+}
+
+// remove deletes the selected row's workspace after a y/N. The CLI's rule
+// applies first: a workspace with tasks stays.
+func (m *treeModel) remove() tea.Cmd {
+	if len(m.rows) == 0 || m.opts.RemoveWorkspace == nil {
+		return nil
+	}
+	v := m.views[m.rows[m.cursor].ws]
+	name := v.Workspace.Name
+	if n := len(v.Tasks); n > 0 {
+		m.setNotice(fmt.Sprintf("Workspace %s has %s; finish them first.", name, plural(n, "task")))
+		return nil
+	}
+	remove := m.opts.RemoveWorkspace
+	m.prompt = &prompt{
+		text: fmt.Sprintf("Delete workspace %s? Its repos are not touched. y/N", name),
+		yes: func() tea.Cmd {
+			return m.run(actionTimeout, "Deleted "+name+".", false, func(ctx context.Context) error { return remove(ctx, name) })
+		},
+	}
+	return nil
 }
 
 // enter opens the selected workspace or goes to the selected task's tab. A
@@ -415,12 +467,7 @@ func (m *treeModel) enter() tea.Cmd {
 	default:
 		return nil
 	}
-	m.busy = true
-	return func() tea.Msg {
-		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
-		defer cancel()
-		return actionDoneMsg{err: run(ctx), quit: true}
-	}
+	return m.run(actionTimeout, "", true, run)
 }
 
 func (m *treeModel) move(by int) tea.Cmd {
@@ -518,6 +565,9 @@ func (m *treeModel) View() tea.View {
 	}
 	if m.help {
 		return tea.NewView(m.fitLines(helpText))
+	}
+	if m.prompt != nil {
+		return tea.NewView(m.fitLines("multiroot · workspaces\n\n" + m.prompt.text))
 	}
 	out := []string{"multiroot · workspaces", ""}
 	tree := m.treeLines()
