@@ -18,6 +18,10 @@ const loadTimeout = 5 * time.Second
 // DefaultRefreshEvery is how long the tree waits after a load before the next.
 const DefaultRefreshEvery = 2 * time.Second
 
+// actionTimeout bounds opening a workspace or focusing a tab, which may
+// create a herdr workspace.
+const actionTimeout = 30 * time.Second
+
 // OverviewFunc lists the workspaces with their tasks; *task.Manager's
 // Overview method satisfies it.
 type OverviewFunc func(ctx context.Context) ([]task.WorkspaceView, error)
@@ -32,6 +36,8 @@ type TreeOptions struct {
 	RepoStates            RepoStatesFunc
 	ReadPane              ReadPaneFunc
 	PreviewEvery          time.Duration
+	OpenWorkspace         func(ctx context.Context, name string) error
+	FocusTask             func(ctx context.Context, workspace, task string) error
 }
 
 // RunTree shows the tree until the user leaves it.
@@ -43,6 +49,13 @@ func RunTree(o TreeOptions) error {
 type overviewMsg struct {
 	views []task.WorkspaceView
 	err   error
+}
+
+// actionDoneMsg reports an action run from the tree; quit closes the popup
+// when it succeeded.
+type actionDoneMsg struct {
+	err  error
+	quit bool
 }
 
 // refreshMsg asks for the next load. Only the one scheduled after the latest
@@ -71,6 +84,8 @@ type treeModel struct {
 	gen     int  // counts finished loads
 
 	details details
+	busy    bool   // an action is running
+	notice  string // the outcome of the last action, until the next key
 }
 
 func newTree(o TreeOptions) *treeModel {
@@ -123,6 +138,16 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.press(msg)
 	case reposMsg, previewMsg, previewTickMsg:
 		return m, m.updateDetails(msg)
+	case actionDoneMsg:
+		m.busy = false
+		if msg.err == nil && msg.quit {
+			return m, tea.Quit
+		}
+		m.setNotice("")
+		if msg.err != nil {
+			m.setNotice("! " + msg.err.Error())
+		}
+		return m, m.reload()
 	}
 	return m, nil
 }
@@ -203,7 +228,13 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 		m.help = false
 		return nil
 	}
+	m.setNotice("")
+	if m.busy {
+		return nil
+	}
 	switch k.String() {
+	case "enter":
+		return m.enter()
 	case "q", "esc":
 		return tea.Quit
 	case "?":
@@ -214,6 +245,39 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 		return m.move(-1)
 	}
 	return nil
+}
+
+func (m *treeModel) setNotice(s string) {
+	m.notice = s
+	m.scroll()
+}
+
+// enter opens the selected workspace or goes to the selected task's tab. A
+// closed task has nowhere to go; its details say what to do instead.
+func (m *treeModel) enter() tea.Cmd {
+	if len(m.rows) == 0 {
+		return nil
+	}
+	r := m.rows[m.cursor]
+	v := m.views[r.ws]
+	var run func(ctx context.Context) error
+	switch {
+	case r.task < 0 && !v.Missing && m.opts.OpenWorkspace != nil:
+		name := v.Workspace.Name
+		run = func(ctx context.Context) error { return m.opts.OpenWorkspace(ctx, name) }
+		m.setNotice("Opening " + name + "…")
+	case r.task >= 0 && v.Tasks[r.task].Status != task.StatusClosed && m.opts.FocusTask != nil:
+		ts := v.Tasks[r.task]
+		run = func(ctx context.Context) error { return m.opts.FocusTask(ctx, ts.Workspace, ts.Name) }
+	default:
+		return nil
+	}
+	m.busy = true
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
+		defer cancel()
+		return actionDoneMsg{err: run(ctx), quit: true}
+	}
 }
 
 func (m *treeModel) move(by int) tea.Cmd {
@@ -230,6 +294,9 @@ func (m *treeModel) move(by int) tea.Cmd {
 func (m *treeModel) bodyHeight() int {
 	h := m.height - 3
 	if m.err != nil {
+		h--
+	}
+	if m.notice != "" {
 		h--
 	}
 	return max(h, 1)
@@ -331,6 +398,9 @@ func (m *treeModel) View() tea.View {
 	}
 	if m.err != nil {
 		out = append(out, fmt.Sprintf("! %v", m.err))
+	}
+	if m.notice != "" {
+		out = append(out, m.notice)
 	}
 	out = append(out, "enter open · s start · F finish · ? help · q quit")
 	return tea.NewView(m.fitLines(strings.Join(out, "\n")))
