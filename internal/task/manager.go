@@ -17,7 +17,9 @@ const homeTabLabel = "home"
 
 // WorkspaceSource is satisfied by *workspace.Store.
 type WorkspaceSource interface {
+	List() ([]workspace.Workspace, error)
 	Get(name string) (workspace.Workspace, error)
+	Remove(name string) error
 }
 
 // Manager runs task lifecycle operations against herdr and the task store.

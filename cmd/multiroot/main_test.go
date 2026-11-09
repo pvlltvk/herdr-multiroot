@@ -22,6 +22,8 @@ func newTestEnv(t *testing.T) testEnv {
 	t.Setenv("XDG_CONFIG_HOME", e.config)
 	t.Setenv("XDG_STATE_HOME", e.state)
 	t.Setenv("XDG_DATA_HOME", filepath.Join(base, "data"))
+	// Tests that need herdr point this at a fake; the rest must never reach a real one.
+	t.Setenv("HERDR_BIN_PATH", filepath.Join(base, "no-herdr"))
 	return e
 }
 

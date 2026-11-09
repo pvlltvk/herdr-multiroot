@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/pvlltvk/herdr-multiroot/internal/task"
 	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
 
@@ -114,26 +113,7 @@ func newWsRmCmd() *cobra.Command {
 				return err
 			}
 			name := args[0]
-			unlock, err := a.tasks.Lock()
-			if err != nil {
-				return err
-			}
-			defer func() { _ = unlock() }()
-			st, err := a.tasks.Load()
-			if err != nil {
-				return err
-			}
-			if n := len(st.TasksIn(name)); n > 0 {
-				return fmt.Errorf("workspace %s has %d task(s); finish them first", name, n)
-			}
-			if err := a.workspaces.Remove(name); err != nil {
-				return err
-			}
-			err = a.tasks.Update(func(st *task.State) error {
-				delete(st.Workspaces, name)
-				return nil
-			})
-			if err != nil {
+			if err := a.localManager().RemoveWorkspace(cmd.Context(), name); err != nil {
 				return err
 			}
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Removed workspace %s\n", name)

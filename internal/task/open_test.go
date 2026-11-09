@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -24,6 +26,20 @@ func (m mapWorkspaces) Get(name string) (workspace.Workspace, error) {
 		return workspace.Workspace{}, errWorkspaceMissing
 	}
 	return w, nil
+}
+
+func (m mapWorkspaces) List() ([]workspace.Workspace, error) {
+	list := slices.Collect(maps.Values(m))
+	slices.SortFunc(list, func(a, b workspace.Workspace) int { return strings.Compare(a.Name, b.Name) })
+	return list, nil
+}
+
+func (m mapWorkspaces) Remove(name string) error {
+	if _, ok := m[name]; !ok {
+		return errWorkspaceMissing
+	}
+	delete(m, name)
+	return nil
 }
 
 func shopWorkspace() workspace.Workspace {
