@@ -13,6 +13,7 @@ type importFormOptions struct {
 	Dir    string
 	Home   string
 	Taken  []string
+	Agents []string
 	Create CreateFunc
 }
 
@@ -76,6 +77,7 @@ func (m *importForm) open() {
 		Dir:    m.opts.Dir,
 		Home:   m.opts.Home,
 		Taken:  m.opts.Taken,
+		Agents: m.opts.Agents,
 		Create: m.opts.Create,
 		Import: &w,
 	})

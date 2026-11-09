@@ -371,9 +371,11 @@ func TestWorkspaceFormSaveShowsCreateError(t *testing.T) {
 	}
 	m := e.form(api)
 
-	if msg := msgOf(m.Update(key("ctrl+s"))); msg != nil {
-		t.Fatalf("save returned %#v, want the create error shown instead", msg)
+	msg := msgOf(m.Update(key("ctrl+s")))
+	if _, saved := msg.(workspaceSavedMsg); saved || msg == nil {
+		t.Fatalf("save returned %#v, want the create error reported", msg)
 	}
+	m.Update(msg)
 	if !strings.Contains(m.View(), "already exists") {
 		t.Errorf("view does not show the create error:\n%s", m.View())
 	}

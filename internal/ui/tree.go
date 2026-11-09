@@ -39,6 +39,7 @@ type TreeOptions struct {
 	PreviewEvery          time.Duration
 	OpenWorkspace         func(ctx context.Context, name string) error
 	FocusTask             func(ctx context.Context, workspace, task string) error
+	UpdateWorkspace       func(ctx context.Context, oldName string, w workspace.Workspace) error
 
 	// For the start, new and import forms.
 	Agents               []string
@@ -208,7 +209,36 @@ func (m *treeModel) updateScreen(msg tea.Msg) (tea.Cmd, bool) {
 
 func (m *treeModel) openScreen(s subForm) tea.Cmd {
 	m.screen = s
+	s.Update(tea.WindowSizeMsg{Width: m.width, Height: m.height})
 	return s.Init()
+}
+
+// edit opens the workspace form on the selected row's workspace. Its name
+// can change only while it has no tasks.
+func (m *treeModel) edit() tea.Cmd {
+	if len(m.rows) == 0 || m.opts.UpdateWorkspace == nil {
+		return nil
+	}
+	v := m.views[m.rows[m.cursor].ws]
+	if v.Missing {
+		m.setNotice("The workspace file of " + v.Workspace.Name + " is gone; finish its tasks.")
+		return nil
+	}
+	locked := ""
+	if n := len(v.Tasks); n > 0 {
+		locked = "it has " + plural(n, "task")
+	}
+	w, update := v.Workspace, m.opts.UpdateWorkspace
+	return m.openScreen(newWorkspaceForm(wsFormOptions{
+		Title:      "edit workspace",
+		Dir:        m.opts.Dir,
+		Home:       m.opts.Home,
+		Taken:      m.takenNames(),
+		Agents:     m.opts.Agents,
+		Edit:       &w,
+		NameLocked: locked,
+		Create:     func(ctx context.Context, nw workspace.Workspace) error { return update(ctx, w.Name, nw) },
+	}))
 }
 
 func (m *treeModel) workspaces() []workspace.Workspace {
@@ -342,10 +372,12 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 		return m.enter()
 	case "s":
 		return m.start()
+	case "e":
+		return m.edit()
 	case "n":
-		return m.openScreen(newWorkspaceForm(wsFormOptions{Title: "new workspace", Dir: m.opts.Dir, Home: m.opts.Home, Taken: m.takenNames(), Create: m.opts.Create}))
+		return m.openScreen(newWorkspaceForm(wsFormOptions{Title: "new workspace", Dir: m.opts.Dir, Home: m.opts.Home, Taken: m.takenNames(), Agents: m.opts.Agents, Create: m.opts.Create}))
 	case "i":
-		return m.openScreen(newImportForm(importFormOptions{Dir: m.opts.Dir, Home: m.opts.Home, Taken: m.takenNames(), Create: m.opts.Create}))
+		return m.openScreen(newImportForm(importFormOptions{Dir: m.opts.Dir, Home: m.opts.Home, Taken: m.takenNames(), Agents: m.opts.Agents, Create: m.opts.Create}))
 	case "q", "esc":
 		return tea.Quit
 	case "?":
@@ -480,7 +512,9 @@ func (m *treeModel) scroll() {
 
 func (m *treeModel) View() tea.View {
 	if m.screen != nil {
-		return tea.NewView(m.fitLines(m.screen.View()))
+		// Not cut to the width: form fields carry terminal styling, and the
+		// forms fit their own lines.
+		return tea.NewView(m.screen.View())
 	}
 	if m.help {
 		return tea.NewView(m.fitLines(helpText))

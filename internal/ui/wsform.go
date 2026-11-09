@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"path/filepath"
@@ -28,8 +29,14 @@ type wsFormOptions struct {
 	Dir    string // the focused pane's directory; relative paths resolve against it
 	Home   string
 	Taken  []string // names of existing workspaces
+	Agents []string // the default agents to choose from
 	Create CreateFunc
 	Import *workspace.Workspace // pre-fill from an imported file instead of Dir
+	// Edit is the workspace being edited. Fields the form does not show are
+	// saved as they are.
+	Edit *workspace.Workspace
+	// NameLocked says why the name cannot change; empty when it can.
+	NameLocked string
 }
 
 // workspaceSavedMsg reports a workspace the form has written.
@@ -37,6 +44,8 @@ type workspaceSavedMsg struct{ w workspace.Workspace }
 
 // formBackMsg asks the parent to leave a sub-form without changes.
 type formBackMsg struct{}
+
+type saveFailedMsg struct{ err error }
 
 type wsFocus int
 
@@ -63,15 +72,30 @@ type wsForm struct {
 	focus   wsFocus
 	cursor  int
 	message string
+	agent   string
+	isolate bool
+	saving  bool
+	height  int // 0 until the window size is known
 }
 
 func newWorkspaceForm(o wsFormOptions) *wsForm {
 	name := textinput.New()
 	name.Prompt = ""
 	name.Placeholder = "shop"
-	m := &wsForm{opts: o, name: name, add: newPathField("path to a git repo", nil)}
+	m := &wsForm{opts: o, name: name, add: newPathField("path to a git repo", nil), agent: "claude"}
 
 	switch {
+	case o.Edit != nil:
+		m.name.SetValue(o.Edit.Name)
+		m.agent, m.isolate = cmp.Or(o.Edit.DefaultAgent, m.agent), o.Edit.Isolate
+		for _, r := range o.Edit.Repos {
+			abs, err := r.Dir()
+			if err != nil {
+				m.repos = append(m.repos, repoEntry{repo: r, err: err})
+				continue
+			}
+			m.repos = append(m.repos, m.check(r, abs))
+		}
 	case o.Import != nil:
 		m.name.SetValue(o.Import.Name)
 		for _, r := range o.Import.Repos {
@@ -134,21 +158,42 @@ func (m *wsForm) setFocus(f wsFocus) tea.Cmd {
 }
 
 func (m *wsForm) Update(msg tea.Msg) tea.Cmd {
+	switch msg := msg.(type) {
+	case saveFailedMsg:
+		m.saving = false
+		m.message = msg.err.Error()
+		return nil
+	case tea.WindowSizeMsg:
+		m.height = msg.Height
+		return nil
+	}
 	k, ok := msg.(tea.KeyPressMsg)
 	if !ok {
 		return m.forward(msg)
+	}
+	if m.saving {
+		return nil
 	}
 	switch k.String() {
 	case "esc":
 		return func() tea.Msg { return formBackMsg{} }
 	case "ctrl+s":
 		return m.save()
+	case "ctrl+g":
+		m.nextAgent()
+		return nil
+	case "ctrl+t":
+		m.isolate = !m.isolate
+		return nil
 	}
 	switch m.focus {
 	case focusName:
 		switch k.String() {
 		case "enter", "tab", "down":
 			return m.setFocus(focusAdd)
+		}
+		if m.opts.NameLocked != "" {
+			return nil
 		}
 	case focusList:
 		return m.updateList(k.String())
@@ -176,6 +221,15 @@ func (m *wsForm) Update(msg tea.Msg) tea.Cmd {
 		}
 	}
 	return m.forward(msg)
+}
+
+func (m *wsForm) nextAgent() {
+	agents := m.opts.Agents
+	if len(agents) == 0 {
+		return
+	}
+	i := slices.Index(agents, m.agent)
+	m.agent = agents[(i+1)%len(agents)]
 }
 
 func (m *wsForm) updateList(key string) tea.Cmd {
@@ -235,7 +289,7 @@ func (m *wsForm) save() tea.Cmd {
 		m.message = err.Error()
 		return nil
 	}
-	if slices.Contains(m.opts.Taken, name) {
+	if slices.Contains(m.opts.Taken, name) && (m.opts.Edit == nil || name != m.opts.Edit.Name) {
 		m.message = fmt.Sprintf("workspace %s already exists", name)
 		return nil
 	}
@@ -243,7 +297,11 @@ func (m *wsForm) save() tea.Cmd {
 		m.message = "add at least one repo"
 		return nil
 	}
-	w := workspace.Workspace{Name: name}
+	var w workspace.Workspace
+	if m.opts.Edit != nil {
+		w = *m.opts.Edit
+	}
+	w.Name, w.DefaultAgent, w.Isolate, w.Repos = name, m.agent, m.isolate, nil
 	for _, e := range m.repos {
 		if e.err != nil {
 			m.message = "remove the repos marked ✗ first"
@@ -251,39 +309,85 @@ func (m *wsForm) save() tea.Cmd {
 		}
 		w.Repos = append(w.Repos, e.repo)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
-	defer cancel()
-	if err := m.opts.Create(ctx, w); err != nil {
-		m.message = err.Error()
-		return nil
+	m.saving = true
+	m.message = ""
+	create := m.opts.Create
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), saveTimeout)
+		defer cancel()
+		if err := create(ctx, w); err != nil {
+			return saveFailedMsg{err: err}
+		}
+		return workspaceSavedMsg{w: w}
 	}
-	return func() tea.Msg { return workspaceSavedMsg{w: w} }
 }
 
 func (m *wsForm) View() string {
-	var b strings.Builder
-	fmt.Fprintf(&b, "multiroot · %s\n\nName\n  %s\n\nRepos (first is primary)\n", m.opts.Title, m.name.View())
+	lines := []string{"multiroot · " + m.opts.Title, "", "Name"}
+	nameLine := "  " + m.name.View()
+	if m.opts.NameLocked != "" {
+		nameLine = fmt.Sprintf("  %s  (cannot be renamed: %s)", m.name.Value(), m.opts.NameLocked)
+	}
+	lines = append(lines, nameLine, "")
+	isolate := "no"
+	if m.isolate {
+		isolate = "yes"
+	}
+	lines = append(lines, fmt.Sprintf("Default agent %s · isolate tasks %s  (ctrl+g, ctrl+t)", m.agent, isolate), "", "Repos (first is primary)")
+	focusFrom, focusTo := 2, 3
 	if len(m.repos) == 0 {
-		b.WriteString("  none yet\n")
+		lines = append(lines, "  none yet")
 	}
 	for i, e := range m.repos {
 		marker := "  "
 		if m.focus == focusList && i == m.cursor {
 			marker = "> "
+			focusFrom, focusTo = len(lines), len(lines)
 		}
 		status := "✓"
 		if e.err != nil {
 			status = "✗ " + e.err.Error()
 		}
-		fmt.Fprintf(&b, "%s%d. %-32s %s\n", marker, i+1, e.repo.Path, status)
+		lines = append(lines, fmt.Sprintf("%s%d. %-32s %s", marker, i+1, e.repo.Path, status))
 	}
-	b.WriteString("\nAdd repo  (tab completes, enter adds, enter on an empty field saves)\n")
-	b.WriteString(m.add.View())
-	if m.message != "" {
-		b.WriteString("\n\n" + m.message)
+	lines = append(lines, "", "Add repo  (tab completes, enter adds, enter on an empty field saves)")
+	addFrom := len(lines) - 1
+	lines = append(lines, strings.Split(m.add.View(), "\n")...)
+	if m.focus == focusAdd {
+		focusFrom, focusTo = addFrom, len(lines)-1
 	}
-	b.WriteString("\n\n↑ repos · ctrl+d remove · shift+tab name · ctrl+s save · esc back")
-	return b.String()
+	switch {
+	case m.saving:
+		lines = append(lines, "", "Saving…")
+	case m.message != "":
+		lines = append(lines, "", m.message)
+	}
+	lines = append(lines, "", "↑ repos · ctrl+d remove · shift+tab name · ctrl+s save · esc back")
+	return strings.Join(scrollLines(lines, focusFrom, focusTo, m.height), "\n")
+}
+
+// scrollLines keeps lines from..to in view when lines do not fit in height,
+// marking the lines left out above and below. A height of 0 fits all.
+func scrollLines(lines []string, from, to, height int) []string {
+	if height <= 0 || len(lines) <= height {
+		return lines
+	}
+	inner := max(height-2, 1)
+	start := 0
+	if to >= inner {
+		start = to - inner + 1
+	}
+	start = min(start, from)
+	end := min(start+inner, len(lines))
+	out := make([]string, 0, height)
+	if start > 0 {
+		out = append(out, "  ↑ more")
+	}
+	out = append(out, lines[start:end]...)
+	if end < len(lines) {
+		out = append(out, "  ↓ more")
+	}
+	return out
 }
 
 func (m *wsForm) repoPaths() []string {

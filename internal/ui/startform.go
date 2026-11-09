@@ -183,9 +183,9 @@ func (m *startForm) openSub() tea.Cmd {
 		taken[i] = w.Name
 	}
 	if m.ws == importWorkspaceEntry {
-		m.sub = newImportForm(importFormOptions{Dir: m.opts.Dir, Home: m.opts.Home, Taken: taken, Create: m.opts.Create})
+		m.sub = newImportForm(importFormOptions{Dir: m.opts.Dir, Home: m.opts.Home, Taken: taken, Agents: m.opts.Agents, Create: m.opts.Create})
 	} else {
-		m.sub = newWorkspaceForm(wsFormOptions{Title: "new workspace", Dir: m.opts.Dir, Home: m.opts.Home, Taken: taken, Create: m.opts.Create})
+		m.sub = newWorkspaceForm(wsFormOptions{Title: "new workspace", Dir: m.opts.Dir, Home: m.opts.Home, Taken: taken, Agents: m.opts.Agents, Create: m.opts.Create})
 	}
 	m.phase = phaseSub
 	return m.sub.Init()
