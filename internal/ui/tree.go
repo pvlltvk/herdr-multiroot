@@ -29,6 +29,9 @@ type TreeOptions struct {
 	// from; its row is selected first.
 	FocusedHerdrWorkspace string
 	RefreshEvery          time.Duration
+	RepoStates            RepoStatesFunc
+	ReadPane              ReadPaneFunc
+	PreviewEvery          time.Duration
 }
 
 // RunTree shows the tree until the user leaves it.
@@ -66,11 +69,16 @@ type treeModel struct {
 	loading bool // a load is running
 	pending bool // reload once the running load is done
 	gen     int  // counts finished loads
+
+	details details
 }
 
 func newTree(o TreeOptions) *treeModel {
 	if o.RefreshEvery == 0 {
 		o.RefreshEvery = DefaultRefreshEvery
+	}
+	if o.PreviewEvery == 0 {
+		o.PreviewEvery = DefaultPreviewEvery
 	}
 	return &treeModel{opts: o, width: 80, height: 24}
 }
@@ -113,6 +121,8 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.reload()
 	case tea.KeyPressMsg:
 		return m, m.press(msg)
+	case reposMsg, previewMsg, previewTickMsg:
+		return m, m.updateDetails(msg)
 	}
 	return m, nil
 }
@@ -121,15 +131,18 @@ func (m *treeModel) setOverview(msg overviewMsg) tea.Cmd {
 	m.loading = false
 	m.gen++
 	m.err = msg.err
+	var selected tea.Cmd
 	if msg.err == nil {
 		m.setViews(msg.views)
+		selected = m.selectionChanged()
 	}
+	m.scroll()
 	if m.pending {
 		m.pending = false
-		return m.reload()
+		return tea.Batch(m.reload(), selected)
 	}
 	gen := m.gen
-	return tea.Tick(m.opts.RefreshEvery, func(time.Time) tea.Msg { return refreshMsg{gen: gen} })
+	return tea.Batch(selected, tea.Tick(m.opts.RefreshEvery, func(time.Time) tea.Msg { return refreshMsg{gen: gen} }))
 }
 
 // rowKey names a row so the selection can follow it when rows move.
@@ -196,20 +209,24 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 	case "?":
 		m.help = true
 	case "j", "down":
-		m.move(1)
+		return m.move(1)
 	case "k", "up":
-		m.move(-1)
+		return m.move(-1)
 	}
 	return nil
 }
 
-func (m *treeModel) move(by int) {
+func (m *treeModel) move(by int) tea.Cmd {
+	if len(m.rows) == 0 {
+		return nil
+	}
 	m.cursor = max(0, min(m.cursor+by, len(m.rows)-1))
 	m.scroll()
+	return m.selectionChanged()
 }
 
-// bodyHeight is the number of lines left for rows under the title and above
-// the error and key lines.
+// bodyHeight is the number of lines left for the tree and the details under
+// the title and above the error and key lines.
 func (m *treeModel) bodyHeight() int {
 	h := m.height - 3
 	if m.err != nil {
@@ -218,10 +235,40 @@ func (m *treeModel) bodyHeight() int {
 	return max(h, 1)
 }
 
+func (m *treeModel) sideBySide() bool {
+	return m.width >= sideBySideWidth
+}
+
+func (m *treeModel) showsDetails() bool {
+	return m.loaded && len(m.rows) > 0
+}
+
+// detailsHeight is the height of the details below the tree, including
+// their separator line; 0 when they sit beside it or there is no room. The
+// tree takes the lines its rows need, up to half.
+func (m *treeModel) detailsHeight() int {
+	h := m.bodyHeight()
+	if !m.showsDetails() || m.sideBySide() || h < 4 {
+		return 0
+	}
+	return h - max(min(len(m.rows), (h+1)/2), 1)
+}
+
+func (m *treeModel) treeHeight() int {
+	return max(m.bodyHeight()-m.detailsHeight(), 1)
+}
+
+func (m *treeModel) treeWidth() int {
+	if m.showsDetails() && m.sideBySide() {
+		return m.width * 9 / 20
+	}
+	return m.width
+}
+
 // window returns the rows shown from offset and whether markers for hidden
 // rows above and below take a line each.
 func (m *treeModel) window() (start, end int, above, below bool) {
-	h := m.bodyHeight()
+	h := m.treeHeight()
 	n := len(m.rows)
 	if n <= h {
 		return 0, n, false, false
@@ -240,7 +287,7 @@ func (m *treeModel) window() (start, end int, above, below bool) {
 
 // scroll moves the window so the selected row is shown.
 func (m *treeModel) scroll() {
-	if len(m.rows) <= m.bodyHeight() {
+	if len(m.rows) <= m.treeHeight() {
 		m.offset = 0
 		return
 	}
@@ -257,30 +304,64 @@ func (m *treeModel) View() tea.View {
 	if m.help {
 		return tea.NewView(m.fitLines(helpText))
 	}
-	var b strings.Builder
-	b.WriteString("multiroot · workspaces\n\n")
+	out := []string{"multiroot · workspaces", ""}
+	tree := m.treeLines()
 	switch {
-	case !m.loaded && m.err == nil:
-		b.WriteString("Loading…\n")
-	case m.loaded && len(m.rows) == 0:
-		b.WriteString("No workspaces yet.\n\n  n  new workspace\n  i  import a .code-workspace file\n")
+	case !m.showsDetails():
+		out = append(out, tree...)
+	case m.sideBySide():
+		tw := m.treeWidth()
+		right := m.detailLines(m.width-tw-3, m.bodyHeight())
+		for i := range max(len(tree), len(right)) {
+			l, r := "", ""
+			if i < len(tree) {
+				l = tree[i]
+			}
+			if i < len(right) {
+				r = right[i]
+			}
+			out = append(out, l+strings.Repeat(" ", max(tw-utf8.RuneCountInString(l), 0))+" │ "+r)
+		}
 	default:
-		start, end, above, below := m.window()
-		if above {
-			fmt.Fprintf(&b, "  ↑ %d more\n", start)
-		}
-		for i := start; i < end; i++ {
-			b.WriteString(m.rowLine(i) + "\n")
-		}
-		if below {
-			fmt.Fprintf(&b, "  ↓ %d more\n", len(m.rows)-end)
+		out = append(out, tree...)
+		if h := m.detailsHeight(); h > 0 {
+			out = append(out, strings.Repeat("─", m.width))
+			out = append(out, m.detailLines(m.width, h-1)...)
 		}
 	}
 	if m.err != nil {
-		fmt.Fprintf(&b, "! %v\n", m.err)
+		out = append(out, fmt.Sprintf("! %v", m.err))
 	}
-	b.WriteString("enter open · s start · F finish · ? help · q quit")
-	return tea.NewView(m.fitLines(b.String()))
+	out = append(out, "enter open · s start · F finish · ? help · q quit")
+	return tea.NewView(m.fitLines(strings.Join(out, "\n")))
+}
+
+// treeLines renders the tree's rows, or what stands in for them, padded to
+// the tree's height when details follow below.
+func (m *treeModel) treeLines() []string {
+	var out []string
+	switch {
+	case !m.loaded && m.err == nil:
+		return []string{"Loading…"}
+	case m.loaded && len(m.rows) == 0:
+		return []string{"No workspaces yet.", "", "  n  new workspace", "  i  import a .code-workspace file"}
+	}
+	start, end, above, below := m.window()
+	if above {
+		out = append(out, fmt.Sprintf("  ↑ %d more", start))
+	}
+	for i := start; i < end; i++ {
+		out = append(out, m.rowLine(i))
+	}
+	if below {
+		out = append(out, fmt.Sprintf("  ↓ %d more", len(m.rows)-end))
+	}
+	if m.showsDetails() && !m.sideBySide() {
+		for len(out) < m.treeHeight() {
+			out = append(out, "")
+		}
+	}
+	return out
 }
 
 const helpText = `multiroot · keys
@@ -313,7 +394,7 @@ func (m *treeModel) rowLine(i int) string {
 		marker = "> "
 	}
 	left, right := m.rowText(m.rows[i])
-	return spread(marker+left, right, m.width)
+	return spread(marker+left, right, m.treeWidth())
 }
 
 func (m *treeModel) rowText(r treeRow) (left, right string) {
@@ -331,14 +412,10 @@ func (m *treeModel) rowText(r treeRow) (left, right string) {
 		return left, statusLabel(ts.Status)
 	}
 	left = v.Workspace.Name
-	switch {
-	case v.Missing:
+	if v.Missing {
 		return left, "! missing"
-	case len(v.Workspace.Repos) == 1:
-		left += " (1 repo)"
-	default:
-		left += fmt.Sprintf(" (%d repos)", len(v.Workspace.Repos))
 	}
+	left += " (" + plural(len(v.Workspace.Repos), "repo") + ")"
 	switch {
 	case !v.Open:
 		right = "· not open"

@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/pvlltvk/herdr-multiroot/internal/gitx"
 	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
@@ -108,4 +109,29 @@ func (m *Manager) FocusTask(ctx context.Context, workspace, name string) error {
 
 func isOwned(listed []herdr.Workspace, name, id string) bool {
 	return slices.ContainsFunc(listed, func(l herdr.Workspace) bool { return ownedBy(l, name, id) })
+}
+
+// RepoState is a workspace's repo as the popup's details show it.
+type RepoState struct {
+	Name, Path string
+	Missing    bool // the path is gone or not a git repository
+	Branch     string
+	Dirty      bool // uncommitted changes, ignored files left out
+}
+
+// RepoStates reads each repo's branch and whether it has uncommitted
+// changes. It runs git status once per repo, so the popup calls it for the
+// selected workspace only.
+func RepoStates(ctx context.Context, w workspace.Workspace) []RepoState {
+	states := make([]RepoState, 0, len(w.Repos))
+	for _, r := range w.Repos {
+		head := readRepoHead(ctx, r)
+		s := RepoState{Name: head.name, Path: r.Path, Branch: head.branch, Missing: head.branch == ""}
+		if dir, err := r.Dir(); err == nil && !s.Missing {
+			c, err := gitx.StatusChanges(ctx, dir)
+			s.Dirty = err == nil && len(c.Tracked)+len(c.Untracked) > 0
+		}
+		states = append(states, s)
+	}
+	return states
 }
