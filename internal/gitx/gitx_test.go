@@ -410,6 +410,11 @@ func TestHeadName(t *testing.T) {
 		t.Errorf("on a branch: %q, %v; want feat/login", got, err)
 	}
 
+	git(t, repo, "tag", "feat/login")
+	if got, err := HeadName(ctx, repo); err != nil || got != "feat/login" {
+		t.Errorf("branch with a tag of the same name: %q, %v; want feat/login", got, err)
+	}
+
 	git(t, repo, "checkout", "-q", "--detach")
 	short := git(t, repo, "rev-parse", "--short", "HEAD")
 	if got, err := HeadName(ctx, repo); err != nil || got != short {

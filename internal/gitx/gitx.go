@@ -293,8 +293,9 @@ func StatusChanges(ctx context.Context, dir string) (Changes, error) {
 // HeadName returns the branch checked out in dir, also when it has no commits
 // yet, or the short commit id of a detached HEAD.
 func HeadName(ctx context.Context, dir string) (string, error) {
-	if branch, err := run(ctx, dir, "symbolic-ref", "--quiet", "--short", "HEAD"); err == nil {
-		return branch, nil
+	// Not --short: it qualifies a branch as heads/<name> when a tag shares the name.
+	if ref, err := run(ctx, dir, "symbolic-ref", "--quiet", "HEAD"); err == nil {
+		return strings.TrimPrefix(ref, "refs/heads/"), nil
 	}
 	return run(ctx, dir, "rev-parse", "--short", "HEAD")
 }
