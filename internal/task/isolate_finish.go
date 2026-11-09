@@ -196,7 +196,7 @@ func uncommittedError(wts []taskWorktree) error {
 	if b.Len() == 0 {
 		return nil
 	}
-	return fmt.Errorf("uncommitted work in the task's worktrees; commit it on the task branch, or finish with --force, which saves it under %s first:%s", backupRefPrefix, b.String())
+	return fmt.Errorf("%w; commit it on the task branch, or finish with --force, which saves it under %s first:%s", ErrUncommitted, backupRefPrefix, b.String())
 }
 
 func commitCount(n int) string {

@@ -2,6 +2,7 @@ package task
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -350,8 +351,8 @@ func TestFinishIsolated_DirtyRefusesAndChangesNothing(t *testing.T) {
 
 			_, err := e.finish(false)
 
-			if err == nil {
-				t.Fatal("err = nil, want a refusal")
+			if !errors.Is(err, ErrUncommitted) {
+				t.Fatalf("err = %v, want ErrUncommitted", err)
 			}
 			msg := err.Error()
 			if !strings.Contains(msg, "api") {

@@ -13,6 +13,9 @@ var (
 	ErrTaskNotFound = errors.New("task not found")
 	// ErrAgentBusy is returned when finishing a task whose agent is working or blocked.
 	ErrAgentBusy = errors.New("agent is busy; use --force to finish anyway")
+	// ErrUncommitted is returned when finishing an isolated task whose
+	// worktrees have work that is not on a branch yet.
+	ErrUncommitted = errors.New("uncommitted work in the task's worktrees")
 )
 
 // FinishResult is what the user should know after a finish.
