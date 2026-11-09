@@ -338,3 +338,19 @@ func TestReportTokens(t *testing.T) {
 		})
 	}
 }
+
+func TestRenameWorkspace(t *testing.T) {
+	r := replying(t, "tab-rename.json")
+	if err := NewWithRunner(r).RenameWorkspace(context.Background(), "w1", "my shop"); err != nil {
+		t.Fatal(err)
+	}
+	assertArgs(t, r, "workspace", "rename", "w1", "my shop")
+}
+
+func TestRenameWorkspace_ReturnsRunnerError(t *testing.T) {
+	r := failing(t, "server-down.stderr")
+	err := NewWithRunner(r).RenameWorkspace(context.Background(), "w1", "shop")
+	if !errors.Is(err, ErrServerUnreachable) {
+		t.Fatalf("err = %v, want ErrServerUnreachable", err)
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"os"
 	"path/filepath"
@@ -39,6 +40,18 @@ func (m mapWorkspaces) Remove(name string) error {
 		return errWorkspaceMissing
 	}
 	delete(m, name)
+	return nil
+}
+
+func (m mapWorkspaces) Update(_ context.Context, oldName string, w workspace.Workspace) error {
+	if _, ok := m[oldName]; !ok {
+		return errWorkspaceMissing
+	}
+	if _, taken := m[w.Name]; taken && w.Name != oldName {
+		return fmt.Errorf("%w: %s", workspace.ErrExists, w.Name)
+	}
+	delete(m, oldName)
+	m[w.Name] = w
 	return nil
 }
 

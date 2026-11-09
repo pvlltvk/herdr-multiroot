@@ -203,6 +203,11 @@ func (c *Client) ListTabs(ctx context.Context, workspaceID string) ([]Tab, error
 	return res.Tabs, err
 }
 
+// RenameWorkspace runs `herdr workspace rename`.
+func (c *Client) RenameWorkspace(ctx context.Context, id, label string) error {
+	return c.call(ctx, nil, "workspace", "rename", id, label)
+}
+
 // RenameTab runs `herdr tab rename`.
 func (c *Client) RenameTab(ctx context.Context, id, label string) error {
 	return c.call(ctx, nil, "tab", "rename", id, label)

@@ -19,6 +19,7 @@ const homeTabLabel = "home"
 type WorkspaceSource interface {
 	List() ([]workspace.Workspace, error)
 	Get(name string) (workspace.Workspace, error)
+	Update(ctx context.Context, oldName string, w workspace.Workspace) error
 	Remove(name string) error
 }
 

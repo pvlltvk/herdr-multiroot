@@ -279,3 +279,176 @@ func TestStore_RejectsBadCopyOnLoad(t *testing.T) {
 		t.Errorf("List() = %v, want an error naming ../secrets", err)
 	}
 }
+
+func createWorkspaces(t *testing.T, s *Store, list ...Workspace) {
+	t.Helper()
+	for _, w := range list {
+		if err := s.Create(context.Background(), w); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func readFiles(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	for _, name := range listDir(t, dir) {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		files[name] = string(raw)
+	}
+	return files
+}
+
+func TestUpdate_KeepsNotesEnvAndRepoOptions(t *testing.T) {
+	api := newRepo(t, "api")
+	web := newRepo(t, "web")
+	extra := newRepo(t, "extra")
+	s := NewStore(storeDir(t))
+	createWorkspaces(t, s, Workspace{
+		Name:         "shop",
+		DefaultAgent: "claude",
+		Notes:        "/notes/shop.md",
+		Env:          map[string]string{"FOO": "bar"},
+		Repos: []Repo{
+			{Path: api, Copy: []string{".env"}, Setup: []string{"make deps"}},
+			{Path: web, Name: "frontend"},
+		},
+	})
+
+	loaded, err := s.Get("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.DefaultAgent = "codex"
+	loaded.Isolate = true
+	loaded.Repos = append(loaded.Repos, Repo{Path: extra})
+	if err := s.Update(context.Background(), "shop", loaded); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Get("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, loaded) {
+		t.Errorf("Get() = %+v, want %+v", got, loaded)
+	}
+	if files := listDir(t, s.dir); !reflect.DeepEqual(files, []string{"shop.toml"}) {
+		t.Errorf("files = %q, want only shop.toml", files)
+	}
+}
+
+func TestUpdate_DefaultsAgent(t *testing.T) {
+	repo := newRepo(t, "api")
+	s := NewStore(storeDir(t))
+	createWorkspaces(t, s, Workspace{Name: "shop", DefaultAgent: "codex", Repos: []Repo{{Path: repo}}})
+
+	if err := s.Update(context.Background(), "shop", Workspace{Name: "shop", Repos: []Repo{{Path: repo}}}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Get("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.DefaultAgent != "claude" {
+		t.Errorf("DefaultAgent = %q, want claude", got.DefaultAgent)
+	}
+}
+
+func TestUpdate_RenameMovesTheFile(t *testing.T) {
+	repo := newRepo(t, "api")
+	s := NewStore(storeDir(t))
+	createWorkspaces(t, s, Workspace{Name: "shop", Notes: "/notes/shop.md", Repos: []Repo{{Path: repo, Setup: []string{"make"}}}})
+	loaded, err := s.Get("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	loaded.Name = "store"
+
+	if err := s.Update(context.Background(), "shop", loaded); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := s.Get("shop"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("Get(shop) after rename = %v, want ErrNotFound", err)
+	}
+	got, err := s.Get("store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, loaded) {
+		t.Errorf("Get(store) = %+v, want %+v", got, loaded)
+	}
+	if files := listDir(t, s.dir); !reflect.DeepEqual(files, []string{"store.toml"}) {
+		t.Errorf("files = %q, want only store.toml", files)
+	}
+}
+
+func TestUpdate_RenameToTakenNameIsRefused(t *testing.T) {
+	api := newRepo(t, "api")
+	web := newRepo(t, "web")
+	s := NewStore(storeDir(t))
+	createWorkspaces(t, s,
+		Workspace{Name: "shop", Repos: []Repo{{Path: api}}},
+		Workspace{Name: "blog", Repos: []Repo{{Path: web}}},
+	)
+	before := readFiles(t, s.dir)
+
+	err := s.Update(context.Background(), "shop", Workspace{Name: "blog", Repos: []Repo{{Path: api}}})
+
+	if !errors.Is(err, ErrExists) {
+		t.Fatalf("Update() = %v, want ErrExists", err)
+	}
+	if after := readFiles(t, s.dir); !reflect.DeepEqual(after, before) {
+		t.Errorf("files changed:\nbefore: %q\nafter:  %q", before, after)
+	}
+}
+
+func TestUpdate_UnknownWorkspace(t *testing.T) {
+	repo := newRepo(t, "api")
+	s := NewStore(storeDir(t))
+	createWorkspaces(t, s, Workspace{Name: "shop", Repos: []Repo{{Path: repo}}})
+	before := readFiles(t, s.dir)
+
+	for _, newName := range []string{"nope", "store"} {
+		err := s.Update(context.Background(), "nope", Workspace{Name: newName, Repos: []Repo{{Path: repo}}})
+		if !errors.Is(err, ErrNotFound) {
+			t.Errorf("Update(nope -> %s) = %v, want ErrNotFound", newName, err)
+		}
+	}
+	if after := readFiles(t, s.dir); !reflect.DeepEqual(after, before) {
+		t.Errorf("files changed:\nbefore: %q\nafter:  %q", before, after)
+	}
+}
+
+func TestUpdate_InvalidKeepsTheFile(t *testing.T) {
+	repo := newRepo(t, "api")
+	plain := t.TempDir()
+	tests := []struct {
+		name string
+		w    Workspace
+	}{
+		{"bad slug", Workspace{Name: "Bad Name", Repos: []Repo{{Path: repo}}}},
+		{"missing path", Workspace{Name: "shop", Repos: []Repo{{Path: filepath.Join(t.TempDir(), "gone")}}}},
+		{"non-git path", Workspace{Name: "shop", Repos: []Repo{{Path: plain}}}},
+		{"zero repos", Workspace{Name: "shop"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := NewStore(storeDir(t))
+			createWorkspaces(t, s, Workspace{Name: "shop", Notes: "/notes/shop.md", Repos: []Repo{{Path: repo}}})
+			before := readFiles(t, s.dir)
+
+			if err := s.Update(context.Background(), "shop", tt.w); err == nil {
+				t.Fatal("Update() = nil, want error")
+			}
+			if after := readFiles(t, s.dir); !reflect.DeepEqual(after, before) {
+				t.Errorf("files changed:\nbefore: %q\nafter:  %q", before, after)
+			}
+		})
+	}
+}

@@ -116,6 +116,52 @@ func (s *Store) Create(ctx context.Context, w Workspace) error {
 	return f.Close()
 }
 
+// Update validates w and writes it over the workspace oldName, renaming its
+// file when w has another name. The file is replaced in one step, so a
+// failed write leaves the old one.
+func (s *Store) Update(ctx context.Context, oldName string, w Workspace) error {
+	if err := ValidName(oldName); err != nil {
+		return err
+	}
+	if _, err := os.Stat(s.path(oldName)); errors.Is(err, fs.ErrNotExist) {
+		return fmt.Errorf("%w: %s", ErrNotFound, oldName)
+	} else if err != nil {
+		return err
+	}
+	if w.DefaultAgent == "" {
+		w.DefaultAgent = "claude"
+	}
+	if err := w.Validate(ctx); err != nil {
+		return err
+	}
+	var buf bytes.Buffer
+	if err := toml.NewEncoder(&buf).Encode(w); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(s.dir, "."+w.Name+"-*.toml")
+	if err != nil {
+		return err
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	if _, err := tmp.Write(buf.Bytes()); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	if w.Name == oldName {
+		return os.Rename(tmp.Name(), s.path(w.Name))
+	}
+	// A link, unlike a rename, fails when the new name was taken meanwhile.
+	if err := os.Link(tmp.Name(), s.path(w.Name)); errors.Is(err, fs.ErrExist) {
+		return fmt.Errorf("%w: %s", ErrExists, w.Name)
+	} else if err != nil {
+		return err
+	}
+	return os.Remove(s.path(oldName))
+}
+
 // Remove deletes a workspace's file.
 func (s *Store) Remove(name string) error {
 	if err := ValidName(name); err != nil {
