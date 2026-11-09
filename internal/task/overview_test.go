@@ -99,6 +99,9 @@ func TestOverview_MarksOpen_WhenStoredIDIsListedWithWorkspaceLabel(t *testing.T)
 			if len(got) != 1 || got[0].Open != tc.want {
 				t.Fatalf("views = %+v, want one with Open = %v", got, tc.want)
 			}
+			if wantID := map[bool]string{true: "w1"}[tc.want]; got[0].HerdrID != wantID {
+				t.Errorf("HerdrID = %q, want %q", got[0].HerdrID, wantID)
+			}
 		})
 	}
 }

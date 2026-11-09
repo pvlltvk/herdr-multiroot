@@ -20,6 +20,7 @@ type WorkspaceView struct {
 	Workspace workspace.Workspace // only Name is set when Missing
 	Missing   bool                // tasks refer to it, but its file is gone
 	Open      bool                // its herdr workspace exists
+	HerdrID   string              // that herdr workspace's id, set when Open
 	Status    string              // the most urgent status of its tasks, "" without tasks
 	Tasks     []TaskStatus        // most urgent first, then by name
 }
@@ -61,7 +62,9 @@ func (m *Manager) Overview(ctx context.Context) ([]WorkspaceView, error) {
 	for i := range views {
 		v := &views[i]
 		name := v.Workspace.Name
-		v.Open = isOwned(listed, name, st.Workspaces[name].HerdrWorkspaceID)
+		if id := st.Workspaces[name].HerdrWorkspaceID; isOwned(listed, name, id) {
+			v.Open, v.HerdrID = true, id
+		}
 		slices.SortFunc(v.Tasks, byUrgency)
 		if len(v.Tasks) > 0 {
 			v.Status = v.Tasks[0].Status
