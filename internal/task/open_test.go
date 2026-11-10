@@ -101,6 +101,7 @@ func assertStateUnchanged(t *testing.T, s *Store, before *State) {
 }
 
 func createHandlers(t *testing.T) map[string]herdrHandler {
+	t.Helper()
 	return map[string]herdrHandler{
 		"workspace create": replyWith(herdrFixture(t, "workspace-create.json")),
 		"workspace list":   replyWith(herdrFixture(t, "workspace-list.json")),

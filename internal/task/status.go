@@ -14,8 +14,8 @@ const (
 	StatusClosed  = "closed"
 )
 
-// TaskStatus is a task with its live status.
-type TaskStatus struct {
+// Status is a task with its live status.
+type Status struct {
 	Task
 	Status string
 	busy   string // working or blocked when any agent in the task's tab is, whatever Status shows
@@ -23,7 +23,7 @@ type TaskStatus struct {
 
 // Status reports the live status of every task, most urgent first. It only
 // reads, so it does not take the ops lock.
-func (m *Manager) Status(ctx context.Context) ([]TaskStatus, error) {
+func (m *Manager) Status(ctx context.Context) ([]Status, error) {
 	st, err := m.Store.Load()
 	if err != nil {
 		return nil, err
@@ -38,7 +38,7 @@ func (m *Manager) Status(ctx context.Context) ([]TaskStatus, error) {
 
 // byUrgency orders task statuses most urgent first, then by workspace and
 // task name.
-func byUrgency(a, b TaskStatus) int {
+func byUrgency(a, b Status) int {
 	return cmp.Or(
 		cmp.Compare(statusRank(a.Status), statusRank(b.Status)),
 		cmp.Compare(a.Workspace, b.Workspace),
@@ -48,7 +48,7 @@ func byUrgency(a, b TaskStatus) int {
 
 // liveStatuses looks up the live status of each task in herdr, in the order
 // given.
-func (m *Manager) liveStatuses(ctx context.Context, tasks []Task) ([]TaskStatus, error) {
+func (m *Manager) liveStatuses(ctx context.Context, tasks []Task) ([]Status, error) {
 	if len(tasks) == 0 {
 		return nil, nil
 	}
@@ -87,9 +87,9 @@ func (m *Manager) liveStatuses(ctx context.Context, tasks []Task) ([]TaskStatus,
 		agentStatus[a.PaneID] = a.AgentStatus
 	}
 
-	out := make([]TaskStatus, 0, len(tasks))
+	out := make([]Status, 0, len(tasks))
 	for _, t := range tasks {
-		ts := TaskStatus{Task: t, Status: StatusClosed}
+		ts := Status{Task: t, Status: StatusClosed}
 		h := t.Herdr
 		if tab, ok := tabs[h.TabID]; ok && live(t) {
 			s, ok := agentStatus[h.PaneID]

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -107,7 +108,7 @@ func TestWsAddDuplicate(t *testing.T) {
 		t.Fatalf("err = %v, want a duplicate error naming shop", err)
 	}
 	after, _ := os.ReadFile(e.workspaceFile("shop"))
-	if string(after) != string(before) {
+	if !bytes.Equal(after, before) {
 		t.Errorf("existing workspace file changed")
 	}
 }

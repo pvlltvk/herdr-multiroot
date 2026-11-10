@@ -25,8 +25,7 @@ func IsWorkTree(ctx context.Context, dir string) (bool, error) {
 	}
 	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree").Output()
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
 			return false, nil
 		}
 		return false, err
@@ -38,8 +37,7 @@ func IsWorkTree(ctx context.Context, dir string) (bool, error) {
 func TopLevel(ctx context.Context, dir string) (string, error) {
 	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
 	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
+		if _, ok := errors.AsType[*exec.ExitError](err); ok {
 			return "", fmt.Errorf("%s is not in a git repository", dir)
 		}
 		return "", err
@@ -126,7 +124,7 @@ func WorktreeAt(ctx context.Context, repo, path string) (branch string, ok bool,
 	}
 	want := resolvePath(path)
 	found := false
-	for _, field := range strings.Split(string(out), "\x00") {
+	for field := range strings.SplitSeq(string(out), "\x00") {
 		switch {
 		case strings.HasPrefix(field, "worktree "):
 			if found {
@@ -194,7 +192,8 @@ func SetRef(ctx context.Context, repo, ref, sha string) error {
 // UntrackedFiles lists the untracked files under paths in dir, ignored
 // ones included. Paths are taken literally, not as patterns.
 func UntrackedFiles(ctx context.Context, dir string, paths []string) ([]string, error) {
-	args := []string{"ls-files", "-z", "--others", "--"}
+	args := make([]string, 0, 4+len(paths))
+	args = append(args, "ls-files", "-z", "--others", "--")
 	for _, p := range paths {
 		args = append(args, ":(literal)"+p)
 	}
@@ -203,7 +202,7 @@ func UntrackedFiles(ctx context.Context, dir string, paths []string) ([]string, 
 		return nil, err
 	}
 	var files []string
-	for _, f := range strings.Split(string(out), "\x00") {
+	for f := range strings.SplitSeq(string(out), "\x00") {
 		if f != "" {
 			files = append(files, f)
 		}

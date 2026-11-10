@@ -67,6 +67,7 @@ func (e *env) pluginRuns() []string {
 func TestPlugin(t *testing.T) {
 	ctx := context.Background()
 	setup := func(t *testing.T) *env {
+		t.Helper()
 		e := newEnv(t)
 		if _, err := e.herdr.CreateWorkspace(ctx, herdr.CreateOpts{Cwd: e.dir, Label: "x", Focus: true}); err != nil {
 			t.Fatal(err)

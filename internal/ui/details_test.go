@@ -221,7 +221,7 @@ func TestTreeWithDetailsFitsASmallPopup(t *testing.T) {
 		ts.Herdr = task.HerdrRef{WorkspaceID: name, TabID: name + ":t1", PaneID: name + ":p1"}
 		views = append(views, task.WorkspaceView{
 			Workspace: workspace.Workspace{Name: name, Repos: repos(1)}, Open: true, HerdrID: name, Status: "working",
-			Tasks: []task.TaskStatus{ts},
+			Tasks: []task.Status{ts},
 		})
 	}
 	r := &paneReader{n: 30}

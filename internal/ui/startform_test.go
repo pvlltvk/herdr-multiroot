@@ -8,6 +8,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -53,7 +54,7 @@ func press(s string) tea.KeyPressMsg {
 	case "enter":
 		return tea.KeyPressMsg{Code: tea.KeyEnter}
 	}
-	r := []rune(s)[0]
+	r, _ := utf8.DecodeRuneInString(s)
 	return tea.KeyPressMsg{Code: r, Text: s}
 }
 

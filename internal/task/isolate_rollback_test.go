@@ -64,7 +64,7 @@ func (r *rollbackEnv) snap(t *testing.T) gitSnapshot {
 }
 
 func (r *rollbackEnv) start(ctx context.Context) error {
-	_, err := r.m.Start(ctx, StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)})
+	_, err := r.m.Start(ctx, StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)})
 	return err
 }
 

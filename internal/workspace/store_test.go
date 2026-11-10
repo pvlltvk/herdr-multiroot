@@ -1,6 +1,7 @@
 package workspace
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"os"
@@ -146,7 +147,7 @@ func TestStore_Create_DuplicateName(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(before) != string(after) {
+	if !bytes.Equal(before, after) {
 		t.Errorf("existing file changed:\nbefore:\n%s\nafter:\n%s", before, after)
 	}
 }

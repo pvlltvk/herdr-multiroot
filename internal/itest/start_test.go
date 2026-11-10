@@ -136,14 +136,12 @@ func TestStartConcurrent(t *testing.T) {
 		errs := make([]error, len(names))
 		var wg sync.WaitGroup
 		for i, n := range names {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
+			wg.Go(func() {
 				_, stderr, err := e.multiroot("start", "shop", n, "--no-focus")
 				if err != nil {
 					errs[i] = fmt.Errorf("%w: %s", err, stderr)
 				}
-			}()
+			})
 		}
 		wg.Wait()
 		return errs

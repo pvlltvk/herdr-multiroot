@@ -31,11 +31,13 @@ func fixture(t *testing.T, name string) []byte {
 }
 
 func replying(t *testing.T, name string) *fakeRunner {
+	t.Helper()
 	out := fixture(t, name)
 	return &fakeRunner{respond: func(context.Context, []string) ([]byte, error) { return out, nil }}
 }
 
 func failing(t *testing.T, name string) *fakeRunner {
+	t.Helper()
 	stderr := fixture(t, name)
 	return &fakeRunner{respond: func(context.Context, []string) ([]byte, error) {
 		return nil, &ExitError{Stderr: stderr, Err: errors.New("exit status 1")}
@@ -307,26 +309,34 @@ func TestReportTokens(t *testing.T) {
 		report func(c *Client) error
 		want   []string
 	}{
-		{"workspace token",
+		{
+			"workspace token",
 			func(c *Client) error {
 				return c.ReportWorkspaceToken(context.Background(), "w1", "multiroot", 42, "repos", "api main*")
 			},
-			[]string{"workspace", "report-metadata", "w1", "--source", "multiroot", "--seq", "42", "--token", "repos=api main*"}},
-		{"empty workspace token is cleared",
+			[]string{"workspace", "report-metadata", "w1", "--source", "multiroot", "--seq", "42", "--token", "repos=api main*"},
+		},
+		{
+			"empty workspace token is cleared",
 			func(c *Client) error {
 				return c.ReportWorkspaceToken(context.Background(), "w1", "multiroot", 43, "repos", "")
 			},
-			[]string{"workspace", "report-metadata", "w1", "--source", "multiroot", "--seq", "43", "--clear-token", "repos"}},
-		{"pane token",
+			[]string{"workspace", "report-metadata", "w1", "--source", "multiroot", "--seq", "43", "--clear-token", "repos"},
+		},
+		{
+			"pane token",
 			func(c *Client) error {
 				return c.ReportPaneToken(context.Background(), "w1:p2", "multiroot", 44, "task", "api +2*")
 			},
-			[]string{"pane", "report-metadata", "w1:p2", "--source", "multiroot", "--seq", "44", "--token", "task=api +2*"}},
-		{"empty pane token is cleared",
+			[]string{"pane", "report-metadata", "w1:p2", "--source", "multiroot", "--seq", "44", "--token", "task=api +2*"},
+		},
+		{
+			"empty pane token is cleared",
 			func(c *Client) error {
 				return c.ReportPaneToken(context.Background(), "w1:p2", "multiroot", 45, "task", "")
 			},
-			[]string{"pane", "report-metadata", "w1:p2", "--source", "multiroot", "--seq", "45", "--clear-token", "task"}},
+			[]string{"pane", "report-metadata", "w1:p2", "--source", "multiroot", "--seq", "45", "--clear-token", "task"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

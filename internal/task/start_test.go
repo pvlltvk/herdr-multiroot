@@ -36,6 +36,7 @@ func newFakeAdapter(name string) *fakeAdapter {
 }
 
 func startHandlers(t *testing.T) map[string]herdrHandler {
+	t.Helper()
 	h := createHandlers(t)
 	h["tab create"] = replyWith(herdrFixture(t, "tab-create.json"))
 	h["tab focus"] = replyWith(herdrFixture(t, "tab-focus.json"))

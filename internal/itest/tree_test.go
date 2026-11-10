@@ -59,9 +59,9 @@ func (p *treePane) waitFor(what string, want ...string) {
 	}
 }
 
-func (e *env) tabsOf(workspace string) []herdr.Tab {
+func (e *env) tabsOf(ws string) []herdr.Tab {
 	e.t.Helper()
-	tabs, err := e.herdr.ListTabs(context.Background(), e.state().Workspaces[workspace].HerdrWorkspaceID)
+	tabs, err := e.herdr.ListTabs(context.Background(), e.state().Workspaces[ws].HerdrWorkspaceID)
 	if err != nil {
 		e.t.Fatal(err)
 	}

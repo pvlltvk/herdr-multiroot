@@ -21,8 +21,8 @@ func repos(n int) []workspace.Repo {
 	return r
 }
 
-func taskStatus(ws, name, agent string, isolated bool, status string) task.TaskStatus {
-	return task.TaskStatus{Task: task.Task{Workspace: ws, Name: name, Agent: agent, Isolated: isolated}, Status: status}
+func taskStatus(ws, name, agent string, isolated bool, status string) task.Status {
+	return task.Status{Workspace: ws, Name: name, Agent: agent, Isolated: isolated, Status: status}
 }
 
 // treeViews is the tree from the design doc: shop open with two tasks,
@@ -35,7 +35,7 @@ func treeViews() []task.WorkspaceView {
 		{
 			Workspace: workspace.Workspace{Name: "shop", Repos: repos(2)},
 			Open:      true, HerdrID: "w1", Status: "blocked",
-			Tasks: []task.TaskStatus{
+			Tasks: []task.Status{
 				taskStatus("shop", "fix-auth", "claude", true, "blocked"),
 				taskStatus("shop", "add-cache", "codex", false, "idle"),
 			},
@@ -123,8 +123,8 @@ func TestTreeRendersWorkspacesAndTasks(t *testing.T) {
 func TestTreeRowStatuses(t *testing.T) {
 	views := []task.WorkspaceView{
 		{Workspace: workspace.Workspace{Name: "a", Repos: repos(1)}, Open: true, HerdrID: "w1"},
-		{Workspace: workspace.Workspace{Name: "b"}, Missing: true, Status: "closed", Tasks: []task.TaskStatus{taskStatus("b", "gone", "claude", false, "closed")}},
-		{Workspace: workspace.Workspace{Name: "c", Repos: repos(1)}, Open: true, HerdrID: "w3", Status: "working", Tasks: []task.TaskStatus{
+		{Workspace: workspace.Workspace{Name: "b"}, Missing: true, Status: "closed", Tasks: []task.Status{taskStatus("b", "gone", "claude", false, "closed")}},
+		{Workspace: workspace.Workspace{Name: "c", Repos: repos(1)}, Open: true, HerdrID: "w3", Status: "working", Tasks: []task.Status{
 			taskStatus("c", "w", "claude", false, "working"),
 			taskStatus("c", "d", "claude", false, "done"),
 			taskStatus("c", "s", "claude", false, "stopped"),
@@ -202,7 +202,7 @@ func TestTreeScrollsToKeepTheSelectionVisible(t *testing.T) {
 		views = append(views, task.WorkspaceView{
 			Workspace: workspace.Workspace{Name: name, Repos: repos(1)},
 			Open:      true, HerdrID: name, Status: "idle",
-			Tasks: []task.TaskStatus{taskStatus(name, "task", "claude", false, "idle")},
+			Tasks: []task.Status{taskStatus(name, "task", "claude", false, "idle")},
 		})
 	}
 	m := newTestTree(t, TreeOptions{}, views, 40, 12)

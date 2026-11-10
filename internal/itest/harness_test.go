@@ -91,7 +91,7 @@ func newEnv(t *testing.T) *env {
 	}
 	// herdr's socket lives under XDG_CONFIG_HOME and must fit in sun_path,
 	// so the base dir has to stay short (TMPDIR may be long).
-	dir, err := os.MkdirTemp(cache, "mrit-")
+	dir, err := os.MkdirTemp(cache, "mrit-") //nolint:usetesting // t.TempDir is too long for the herdr socket path
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -248,8 +248,7 @@ func (e *env) herdrCmd(args ...string) []byte {
 	e.t.Helper()
 	out, err := envRunner{env: e.vars}.Run(context.Background(), args...)
 	if err != nil {
-		var exitErr *herdr.ExitError
-		if errors.As(err, &exitErr) {
+		if exitErr, ok := errors.AsType[*herdr.ExitError](err); ok {
 			e.t.Fatalf("herdr %s: %v\n%s", strings.Join(args, " "), err, exitErr.Stderr)
 		}
 		e.t.Fatalf("herdr %s: %v", strings.Join(args, " "), err)
@@ -292,7 +291,7 @@ func readKV(path string) (map[string][]string, error) {
 		return nil, err
 	}
 	kv := map[string][]string{}
-	for _, line := range strings.Split(strings.TrimSpace(string(b)), "\n") {
+	for line := range strings.SplitSeq(strings.TrimSpace(string(b)), "\n") {
 		k, v, _ := strings.Cut(line, "=")
 		kv[k] = append(kv[k], v)
 	}

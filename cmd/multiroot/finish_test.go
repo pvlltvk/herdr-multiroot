@@ -41,7 +41,7 @@ func tabCloseLines(t *testing.T, log string) []string {
 		t.Fatal(err)
 	}
 	var lines []string
-	for _, l := range strings.Split(string(b), "\n") {
+	for l := range strings.SplitSeq(string(b), "\n") {
 		if strings.HasPrefix(l, "tab close") {
 			lines = append(lines, l)
 		}

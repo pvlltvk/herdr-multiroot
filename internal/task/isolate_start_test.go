@@ -96,8 +96,6 @@ func (e *isolateEnv) worktree(task string, r workspace.Repo) string {
 	return filepath.Join(e.root, e.ws.Name, task, r.DirName())
 }
 
-func boolPtr(b bool) *bool { return &b }
-
 func tabCreateCwd(t *testing.T, f *fakeHerdr) string {
 	t.Helper()
 	for _, call := range f.calls {
@@ -159,12 +157,14 @@ func TestStartIsolated_PreflightCreatesNothing(t *testing.T) {
 		{
 			name: "branch already exists in repo 2",
 			setup: func(t *testing.T, e *isolateEnv, api, web string) {
+				t.Helper()
 				runGit(t, web, "branch", "multiroot/shop/t1")
 			},
 		},
 		{
 			name: "worktree path already exists for repo 2",
 			setup: func(t *testing.T, e *isolateEnv, api, web string) {
+				t.Helper()
 				writeFile(t, filepath.Join(e.root, "shop", "t1", "web", "leftover.txt"), "x")
 			},
 		},
@@ -172,12 +172,14 @@ func TestStartIsolated_PreflightCreatesNothing(t *testing.T) {
 			name: "base ref exists only in repo 1",
 			base: "rel",
 			setup: func(t *testing.T, e *isolateEnv, api, web string) {
+				t.Helper()
 				runGit(t, api, "branch", "rel")
 			},
 		},
 		{
 			name: "repo 2 has no commits",
 			repos: func(t *testing.T) (string, string) {
+				t.Helper()
 				return initRepo(t, "api"), initRepoNoCommits(t, "web")
 			},
 		},
@@ -198,7 +200,7 @@ func TestStartIsolated_PreflightCreatesNothing(t *testing.T) {
 			stateBefore := loadState(t, e.store)
 
 			_, err := e.m.Start(context.Background(), StartOpts{
-				Workspace: "shop", Task: "t1", Isolate: boolPtr(true), Base: tc.base,
+				Workspace: "shop", Task: "t1", Isolate: new(true), Base: tc.base,
 			})
 			if err == nil || !strings.Contains(err.Error(), "web") {
 				t.Fatalf("err = %v, want error naming web", err)
@@ -220,7 +222,7 @@ func TestStartIsolated_PreflightKeepsExistingBranchSha(t *testing.T) {
 	want := runGit(t, web, "rev-parse", "multiroot/shop/t1")
 	e := newIsolateEnv(t, isolateWorkspace(false, api, web))
 
-	_, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)})
+	_, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)})
 	if err == nil || !strings.Contains(err.Error(), "web") {
 		t.Fatalf("err = %v, want error naming web", err)
 	}
@@ -237,7 +239,7 @@ func TestStartIsolated_CreatesWorktreesPerRepo(t *testing.T) {
 	ws := isolateWorkspace(false, api, web)
 	e := newIsolateEnv(t, ws)
 
-	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "fix-auth", Isolate: boolPtr(true)})
+	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "fix-auth", Isolate: new(true)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,7 +308,7 @@ func TestStartIsolated_CreatesCopiedEntries(t *testing.T) {
 	ws.Repos[0].Copy = []string{".env", "tracked.txt", "run.sh", "link", "config", "missing.txt"}
 	e := newIsolateEnv(t, ws)
 
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	wt := e.worktree("t1", ws.Repos[0])
@@ -372,7 +374,7 @@ func TestStartIsolated_CopyLeavesWhatTheWorktreeHas(t *testing.T) {
 	ws := isolateWorkspace(false, api)
 	ws.Repos[0].Copy = []string{".env", "config"}
 	e := newIsolateEnv(t, ws)
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -404,7 +406,7 @@ func TestStartIsolated_CopyGivesNewDirectoriesTheSourceMode(t *testing.T) {
 	ws := isolateWorkspace(false, api)
 	ws.Repos[0].Copy = []string{"secrets"}
 	e := newIsolateEnv(t, ws)
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	wt := e.worktree("t1", ws.Repos[0])
@@ -424,7 +426,7 @@ func TestStartIsolated_CopyMergesIntoTrackedDirectories(t *testing.T) {
 	ws := isolateWorkspace(false, api)
 	ws.Repos[0].Copy = []string{"config"}
 	e := newIsolateEnv(t, ws)
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	wt := e.worktree("t1", ws.Repos[0])
@@ -451,7 +453,7 @@ func TestStartIsolated_BaseResolvesPerRepo(t *testing.T) {
 	e := newIsolateEnv(t, ws)
 
 	res, err := e.m.Start(context.Background(), StartOpts{
-		Workspace: "shop", Task: "t1", Isolate: boolPtr(true), Base: "rel",
+		Workspace: "shop", Task: "t1", Isolate: new(true), Base: "rel",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -473,7 +475,7 @@ func TestStart_IsolateDefaultsToWorkspaceSetting(t *testing.T) {
 		wantIsolated bool
 	}{
 		{"nil follows isolate = true", nil, true},
-		{"false overrides isolate = true", boolPtr(false), false},
+		{"false overrides isolate = true", new(false), false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -517,7 +519,7 @@ func TestStart_IsolateBaseRequiresIsolatedTask(t *testing.T) {
 		isolate   *bool
 	}{
 		{"workspace not isolated, flag unset", false, nil},
-		{"workspace isolated, flag false", true, boolPtr(false)},
+		{"workspace isolated, flag false", true, new(false)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

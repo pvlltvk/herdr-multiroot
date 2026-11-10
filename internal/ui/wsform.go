@@ -153,6 +153,7 @@ func (m *wsForm) setFocus(f wsFocus) tea.Cmd {
 		return m.name.Focus()
 	case focusAdd:
 		return m.add.Focus()
+	case focusList:
 	}
 	return nil
 }
@@ -267,6 +268,7 @@ func (m *wsForm) forward(msg tea.Msg) tea.Cmd {
 		return cmd
 	case focusAdd:
 		return m.add.Update(msg)
+	case focusList:
 	}
 	return nil
 }

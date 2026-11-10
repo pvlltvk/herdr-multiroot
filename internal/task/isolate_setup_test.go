@@ -31,7 +31,7 @@ func TestStartIsolated_SetupRunsInPaneBeforeAgent(t *testing.T) {
 	e := newIsolateEnv(t, ws)
 	e.ad.launch = adapter.Launch{Argv: []string{"cat", "../order"}}
 
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	cmd := paneCommand(t, e.herdr)
@@ -64,7 +64,7 @@ func TestStartIsolated_SetupKeepsEachLineWhole(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "agent-ran")
 	e.ad.launch = adapter.Launch{Argv: []string{"touch", marker}}
 
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	cmd := paneCommand(t, e.herdr)
@@ -98,7 +98,7 @@ func TestStartIsolated_SetupRunsWithoutPager(t *testing.T) {
 	e := newIsolateEnv(t, ws)
 	e.ad.launch = adapter.Launch{Argv: []string{"printenv", "PAGER"}}
 
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	run := exec.Command("sh", "-c", paneCommand(t, e.herdr))
@@ -121,7 +121,7 @@ func TestStartIsolated_SetupFailureStopsAgent(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "agent-ran")
 	e.ad.launch = adapter.Launch{Argv: []string{"touch", marker}}
 
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	run := exec.Command("sh", "-c", paneCommand(t, e.herdr))
@@ -141,7 +141,7 @@ func TestStartIsolated_SetupFailureStopsAgent(t *testing.T) {
 
 func TestStartIsolated_SetupNoneRunsAgentOnly(t *testing.T) {
 	e := newIsolateEnv(t, isolateWorkspace(false, initRepo(t, "api")))
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)}); err != nil {
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	if got, want := paneCommand(t, e.herdr), adapter.ShellJoin(e.ad.launch.Argv); got != want {
@@ -182,7 +182,7 @@ func TestStartIsolated_NoSharedWarn_WhenOtherTaskIsShared(t *testing.T) {
 	other.Name, other.Isolated = "billing", false
 	seedTasks(t, e.store, other)
 
-	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)})
+	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,7 +202,7 @@ func TestStartIsolated_WarnsAboutUncommittedSourceChanges(t *testing.T) {
 	ws.Repos[1].Copy = []string{".env"}
 	e := newIsolateEnv(t, ws)
 
-	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: boolPtr(true)})
+	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)})
 	if err != nil {
 		t.Fatal(err)
 	}

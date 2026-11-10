@@ -116,7 +116,7 @@ func (m *Manager) RefreshSidebar(ctx context.Context, herdrWorkspaceID string) e
 // refreshSidebar refreshes the tokens of the multiroot workspace a command
 // just changed. The command has already succeeded, so a failure is dropped:
 // the next hook refreshes the tokens again.
-func (m *Manager) refreshSidebar(ctx context.Context, workspace string) {
+func (m *Manager) refreshSidebar(ctx context.Context, ws string) {
 	if !m.Sidebar {
 		return
 	}
@@ -124,7 +124,7 @@ func (m *Manager) refreshSidebar(ctx context.Context, workspace string) {
 	if err != nil {
 		return
 	}
-	id := st.Workspaces[workspace].HerdrWorkspaceID
+	id := st.Workspaces[ws].HerdrWorkspaceID
 	if id == "" {
 		return
 	}

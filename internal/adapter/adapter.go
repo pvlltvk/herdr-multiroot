@@ -19,7 +19,7 @@ type Launch struct {
 // Adapter knows how to start one coding agent.
 type Adapter interface {
 	Name() string
-	Start(Spec) (Launch, error)
+	Start(spec Spec) (Launch, error)
 }
 
 // Builtin returns the adapters shipped with multiroot, keyed by name.

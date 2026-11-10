@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"os"
@@ -207,7 +208,7 @@ func TestStoreUpdateErrorWritesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(after) != string(before) {
+	if !bytes.Equal(after, before) {
 		t.Errorf("state.json changed:\nbefore: %s\nafter:  %s", before, after)
 	}
 }
@@ -248,7 +249,7 @@ func TestStoreUnsupportedVersion(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(after) != string(content) {
+	if !bytes.Equal(after, content) {
 		t.Errorf("state.json overwritten: %s", after)
 	}
 }
@@ -256,7 +257,7 @@ func TestStoreUnsupportedVersion(t *testing.T) {
 func TestStoreLeavesNoTempFiles(t *testing.T) {
 	dir := t.TempDir()
 	s := NewStore(dir)
-	for i := 0; i < 5; i++ {
+	for i := range 5 {
 		if err := s.Update(addTask(sampleTask(fmt.Sprintf("%08d", i)))); err != nil {
 			t.Fatal(err)
 		}
@@ -382,13 +383,13 @@ func TestStoreConcurrentGoroutines(t *testing.T) {
 	const n = 20
 	dir := t.TempDir()
 	errs := make(chan error, n)
-	for i := 0; i < n; i++ {
+	for i := range n {
 		id := fmt.Sprintf("%08x", i)
 		go func() {
 			errs <- NewStore(dir).Update(addTask(sampleTask(id)))
 		}()
 	}
-	for i := 0; i < n; i++ {
+	for range n {
 		waitFor(t, errs, "Update")
 	}
 	assertDistinctTasks(t, dir, n)
@@ -498,7 +499,7 @@ func TestStateTasksIn(t *testing.T) {
 func TestNewID(t *testing.T) {
 	format := regexp.MustCompile(`^[0-9a-f]{8}$`)
 	seen := make(map[string]bool, 1000)
-	for i := 0; i < 1000; i++ {
+	for i := range 1000 {
 		id := NewID()
 		if !format.MatchString(id) {
 			t.Fatalf("id %q is not 8 lowercase hex characters", id)

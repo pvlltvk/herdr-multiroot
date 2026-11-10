@@ -27,6 +27,7 @@ func listJSON(t *testing.T, key string, items []map[string]any) []byte {
 
 // workspaceListJSON lists herdr workspaces given as "id=label".
 func workspaceListJSON(t *testing.T, workspaces ...string) []byte {
+	t.Helper()
 	items := make([]map[string]any, 0, len(workspaces))
 	for _, w := range workspaces {
 		id, label, _ := strings.Cut(w, "=")
@@ -36,6 +37,7 @@ func workspaceListJSON(t *testing.T, workspaces ...string) []byte {
 }
 
 func tabListJSON(t *testing.T, workspaceID string, tabIDs ...string) []byte {
+	t.Helper()
 	items := make([]map[string]any, 0, len(tabIDs))
 	for _, id := range tabIDs {
 		items = append(items, map[string]any{"tab_id": id, "workspace_id": workspaceID, "label": id})
@@ -44,6 +46,7 @@ func tabListJSON(t *testing.T, workspaceID string, tabIDs ...string) []byte {
 }
 
 func agentListJSON(t *testing.T, agents ...statusAgent) []byte {
+	t.Helper()
 	items := make([]map[string]any, 0, len(agents))
 	for _, a := range agents {
 		items = append(items, map[string]any{"agent": "claude", "agent_status": a.status, "pane_id": a.pane})
@@ -77,7 +80,7 @@ func newStatusHerdr(workspaces, agents []byte, tabs map[string][]byte) *fakeHerd
 	return f
 }
 
-func statusesOf(got []TaskStatus) map[string]string {
+func statusesOf(got []Status) map[string]string {
 	m := map[string]string{}
 	for _, s := range got {
 		m[s.Name] = s.Status

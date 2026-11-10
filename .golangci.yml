@@ -1,24 +1,154 @@
 version: "2"
 
+run:
+  build-tags:
+    - integration
+
 linters:
   default: standard
   enable:
+    # bugs and error handling
     - errorlint
+    - errname
+    - nilerr
+    - nilnesserr
+    - nilnil
+    - forcetypeassert
+    - exhaustive
+    - recvcheck
+    - durationcheck
+    - makezero
+    - copyloopvar
+    - fatcontext
+    - reassign
+    - wastedassign
+    - predeclared
+    - asasalint
+    - bidichk
+    - asciicheck
+    # context, resources, security
+    - noctx
+    - contextcheck
+    - containedctx
+    - gosec
+    - bodyclose
+    - nosprintfhostport
+    # idiom and drift
     - gocritic
-    - misspell
+    - revive
+    - modernize
+    - intrange
+    - usestdlibvars
+    - perfsprint
+    - mirror
     - unconvert
+    - unparam
+    - prealloc
+    - misspell
+    - dupword
+    - nakedret
+    - nolintlint
+    - gocheckcompilerdirectives
+    - goprintffuncname
+    - inamedparam
+    - iotamixing
+    # complexity (gocognit only: cyclop flags the same long switch-heavy Update methods)
+    - gocognit
+    - nestif
+    # tests
+    - thelper
+    - tparallel
+    - usetesting
+    - testableexamples
   settings:
+    dupword:
+      ignore:
+        - cat # the setup test prints `cat cat`
     errcheck:
       exclude-functions:
         - fmt.Fprint
         - fmt.Fprintf
         - fmt.Fprintln
+    govet:
+      enable-all: true
+      disable:
+        - fieldalignment
+        - shadow
+    gocritic:
+      enabled-tags:
+        - diagnostic
+        - style
+        - performance
+      disabled-checks:
+        - hugeParam # Bubble Tea models and task records are passed by value on purpose
+        - rangeValCopy # same: copying records in loops is not a hot path
+        - evalOrder # flags the idiomatic `return m, m.cmd()` in Update
+    revive:
+      rules:
+        - name: blank-imports
+        - name: context-as-argument
+        - name: context-keys-type
+        - name: dot-imports
+        - name: error-return
+        - name: error-strings
+        - name: error-naming
+        - name: exported
+        - name: increment-decrement
+        - name: var-declaration
+        - name: package-comments
+          disabled: true
+        - name: range
+        - name: receiver-naming
+        - name: time-naming
+        - name: unexported-return
+        - name: indent-error-flow
+        - name: errorf
+        - name: empty-block
+        - name: superfluous-else
+        - name: unused-parameter
+        - name: unreachable-code
+        - name: redefines-builtin-id
+    gosec:
+      excludes:
+        - G204 # the CLI exists to run git and herdr with user-supplied args
+        - G703 # taint analysis flags every path built from user config; the paths are the tool's own state files
+    gocognit:
+      min-complexity: 50
+    nestif:
+      min-complexity: 8
+    exhaustive:
+      default-signifies-exhaustive: true
+      ignore-constants: \.StateNormal$ # the form is still being filled in; Update handles the two states that end it
+  exclusions:
+    presets:
+      - comments
+      - std-error-handling
+      - common-false-positives
+      - legacy
+    rules:
+      - path: _test\.go
+        linters:
+          - gocognit
+          - gosec
+          - forcetypeassert
+          - nestif
+          - contextcheck
+          - unparam
+          - noctx
+          - prealloc
+      - path: _test\.go
+        linters:
+          - revive
+        text: unused-parameter
 
 formatters:
   enable:
     - gofmt
     - goimports
+    - gofumpt
   settings:
     goimports:
       local-prefixes:
         - github.com/pvlltvk/herdr-multiroot
+    gofumpt:
+      module-path: github.com/pvlltvk/herdr-multiroot

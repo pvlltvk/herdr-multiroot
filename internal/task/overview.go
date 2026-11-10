@@ -23,7 +23,7 @@ type WorkspaceView struct {
 	Open      bool                // its herdr workspace exists
 	HerdrID   string              // that herdr workspace's id, set when Open
 	Status    string              // the most urgent status of its tasks, "" without tasks
-	Tasks     []TaskStatus        // most urgent first, then by name
+	Tasks     []Status            // most urgent first, then by name
 }
 
 // Overview lists every workspace by name with its tasks and their live
@@ -77,14 +77,14 @@ func (m *Manager) Overview(ctx context.Context) ([]WorkspaceView, error) {
 // FocusTask focuses the task's herdr workspace and then its tab, after
 // checking that both are still the task's: a row in the popup may be older
 // than the tab it shows.
-func (m *Manager) FocusTask(ctx context.Context, workspace, name string) error {
+func (m *Manager) FocusTask(ctx context.Context, ws, name string) error {
 	st, err := m.Store.Load()
 	if err != nil {
 		return err
 	}
-	t := st.Find(workspace, name)
+	t := st.Find(ws, name)
 	if t == nil {
-		return fmt.Errorf("%w: %s/%s", ErrTaskNotFound, workspace, name)
+		return fmt.Errorf("%w: %s/%s", ErrTaskNotFound, ws, name)
 	}
 	listed, err := m.Herdr.ListWorkspaces(ctx)
 	if err != nil {
@@ -92,14 +92,14 @@ func (m *Manager) FocusTask(ctx context.Context, workspace, name string) error {
 	}
 	h := t.Herdr
 	if !isOwned(listed, t.Workspace, h.WorkspaceID) {
-		return fmt.Errorf("task %s/%s: %w", workspace, name, ErrTabClosed)
+		return fmt.Errorf("task %s/%s: %w", ws, name, ErrTabClosed)
 	}
 	tabs, err := m.Herdr.ListTabs(ctx, h.WorkspaceID)
 	if err != nil {
 		return err
 	}
 	if !slices.ContainsFunc(tabs, func(tab herdr.Tab) bool { return tab.ID == h.TabID }) {
-		return fmt.Errorf("task %s/%s: %w", workspace, name, ErrTabClosed)
+		return fmt.Errorf("task %s/%s: %w", ws, name, ErrTabClosed)
 	}
 	if err := m.Herdr.FocusWorkspace(ctx, h.WorkspaceID); err != nil {
 		return err

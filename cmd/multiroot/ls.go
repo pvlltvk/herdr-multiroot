@@ -56,7 +56,7 @@ func newLsCmd() *cobra.Command {
 	return cmd
 }
 
-func printLsJSON(cmd *cobra.Command, list []task.TaskStatus) error {
+func printLsJSON(cmd *cobra.Command, list []task.Status) error {
 	entries := make([]lsEntry, 0, len(list))
 	for _, s := range list {
 		entries = append(entries, lsEntry{
@@ -73,7 +73,7 @@ func printLsJSON(cmd *cobra.Command, list []task.TaskStatus) error {
 	return err
 }
 
-func printLsTable(cmd *cobra.Command, list []task.TaskStatus) error {
+func printLsTable(cmd *cobra.Command, list []task.Status) error {
 	if len(list) == 0 {
 		_, err := fmt.Fprintln(cmd.OutOrStdout(), "No tasks yet. Start one with: multiroot start <workspace> <task>")
 		return err

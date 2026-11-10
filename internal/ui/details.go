@@ -90,18 +90,18 @@ func (m *treeModel) readRepos(w workspace.Workspace) tea.Cmd {
 	}
 }
 
-func (m *treeModel) selectedTask() (task.TaskStatus, bool) {
+func (m *treeModel) selectedTask() (task.Status, bool) {
 	if len(m.rows) == 0 {
-		return task.TaskStatus{}, false
+		return task.Status{}, false
 	}
 	r := m.rows[m.cursor]
 	if r.task < 0 {
-		return task.TaskStatus{}, false
+		return task.Status{}, false
 	}
 	return m.views[r.ws].Tasks[r.task], true
 }
 
-func hasPane(ts task.TaskStatus) bool {
+func hasPane(ts task.Status) bool {
 	return ts.Status != task.StatusClosed && ts.Herdr.PaneID != ""
 }
 
@@ -203,7 +203,7 @@ func (m *treeModel) workspaceDetails(v task.WorkspaceView) []string {
 
 // taskDetails returns the task's facts and, separately, its pane preview,
 // whose last lines are kept when space runs out.
-func (m *treeModel) taskDetails(ts task.TaskStatus) (head, tail []string) {
+func (m *treeModel) taskDetails(ts task.Status) (head, tail []string) {
 	kind := "shared checkouts"
 	if ts.Isolated {
 		kind = "isolated"

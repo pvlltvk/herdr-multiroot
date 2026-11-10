@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -308,7 +309,7 @@ func TestWorkspaceFormSaveWritesSameAsCLI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(got) != string(want) {
+	if !bytes.Equal(got, want) {
 		t.Errorf("popup wrote:\n%s\nCLI writes:\n%s", got, want)
 	}
 }

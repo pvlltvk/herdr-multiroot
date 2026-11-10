@@ -51,7 +51,7 @@ const (
 // workspaceSavedMsg or formBackMsg.
 type subForm interface {
 	Init() tea.Cmd
-	Update(tea.Msg) tea.Cmd
+	Update(msg tea.Msg) tea.Cmd
 	View() string
 }
 
@@ -117,7 +117,8 @@ func (m *startForm) buildForm() {
 		huh.NewOption("+ New workspace…", newWorkspaceEntry),
 		huh.NewOption("+ Import .code-workspace…", importWorkspaceEntry),
 	)
-	agentOptions := []huh.Option[string]{huh.NewOption("workspace default", "")}
+	agentOptions := make([]huh.Option[string], 0, 1+len(m.opts.Agents))
+	agentOptions = append(agentOptions, huh.NewOption("workspace default", ""))
 	for _, a := range m.opts.Agents {
 		agentOptions = append(agentOptions, huh.NewOption(a, a))
 	}

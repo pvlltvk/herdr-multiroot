@@ -107,8 +107,7 @@ func (c *Client) run(ctx context.Context, args ...string) ([]byte, error) {
 	if err == nil {
 		return out, nil
 	}
-	var exitErr *ExitError
-	if errors.As(err, &exitErr) {
+	if exitErr, ok := errors.AsType[*ExitError](err); ok {
 		var body struct {
 			Error *struct {
 				Code    string `json:"code"`

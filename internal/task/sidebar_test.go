@@ -65,30 +65,45 @@ func TestReposToken(t *testing.T) {
 		heads []repoHead
 		want  string
 	}{
-		{"branches in workspace order",
+		{
+			"branches in workspace order",
 			[]repoHead{{name: "api", branch: "main"}, {name: "web", branch: "feat/login"}},
-			"api main · web feat/login"},
+			"api main · web feat/login",
+		},
 		{"unknown head", []repoHead{{name: "api"}, {name: "web", branch: "main"}}, "api ? · web main"},
-		{"long branch shortened from the left",
+		{
+			"long branch shortened from the left",
 			[]repoHead{{name: "api", branch: long}},
-			"api …" + strings.Repeat("b", 75)},
-		{"longest branch shortened first",
+			"api …" + strings.Repeat("b", 75),
+		},
+		{
+			"longest branch shortened first",
 			[]repoHead{{name: "api", branch: "main"}, {name: "web", branch: "feature/" + strings.Repeat("x", 70) + "-login"}},
-			"api main · web …" + strings.Repeat("x", 58) + "-login"},
-		{"names only when branches cannot shrink enough",
+			"api main · web …" + strings.Repeat("x", 58) + "-login",
+		},
+		{
+			"names only when branches cannot shrink enough",
 			[]repoHead{
-				{name: "aaaaaaaaaa", branch: strings.Repeat("1", 30)}, {name: "bbbbbbbbbb", branch: strings.Repeat("2", 30)},
-				{name: "cccccccccc", branch: strings.Repeat("3", 30)}, {name: "dddddddddd", branch: strings.Repeat("4", 30)},
-				{name: "eeeeeeeeee", branch: strings.Repeat("5", 30)}, {name: "ffffffffff", branch: strings.Repeat("6", 30)},
+				{name: "aaaaaaaaaa", branch: strings.Repeat("1", 30)},
+				{name: "bbbbbbbbbb", branch: strings.Repeat("2", 30)},
+				{name: "cccccccccc", branch: strings.Repeat("3", 30)},
+				{name: "dddddddddd", branch: strings.Repeat("4", 30)},
+				{name: "eeeeeeeeee", branch: strings.Repeat("5", 30)},
+				{name: "ffffffffff", branch: strings.Repeat("6", 30)},
 			},
-			"aaaaaaaaaa · bbbbbbbbbb · cccccccccc · dddddddddd · eeeeeeeeee · ffffffffff"},
-		{"names cut when even they do not fit",
+			"aaaaaaaaaa · bbbbbbbbbb · cccccccccc · dddddddddd · eeeeeeeeee · ffffffffff",
+		},
+		{
+			"names cut when even they do not fit",
 			[]repoHead{
-				{name: "repository-one", branch: "main"}, {name: "repository-two", branch: "main"},
-				{name: "repository-three", branch: "main"}, {name: "repository-four", branch: "main"},
+				{name: "repository-one", branch: "main"},
+				{name: "repository-two", branch: "main"},
+				{name: "repository-three", branch: "main"},
+				{name: "repository-four", branch: "main"},
 				{name: "repository-five", branch: "main"},
 			},
-			"repository-one · repository-two · repository-three · repository-four · reposito…"},
+			"repository-one · repository-two · repository-three · repository-four · reposito…",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -107,19 +122,25 @@ func TestTaskToken(t *testing.T) {
 		work []repoWork
 		want string
 	}{
-		{"commits and uncommitted work, repos with nothing left out",
+		{
+			"commits and uncommitted work, repos with nothing left out",
 			[]repoWork{{name: "api", commits: 2, dirty: true}, {name: "web", commits: 1}, {name: "db"}},
-			"api +2* · web +1"},
+			"api +2* · web +1",
+		},
 		{"uncommitted work without commits", []repoWork{{name: "api", dirty: true}}, "api*"},
 		{"base unknown", []repoWork{{name: "api", commits: -1}}, "api +?"},
 		{"worktree gone", []repoWork{{name: "api", gone: true}, {name: "web", commits: 1}}, "api gone · web +1"},
 		{"nothing at all", []repoWork{{name: "api"}, {name: "web"}}, ""},
-		{"names only when too long",
+		{
+			"names only when too long",
 			[]repoWork{
-				{name: "repository-one", commits: 12, dirty: true}, {name: "repository-two", commits: 3},
-				{name: "repository-three", gone: true}, {name: "repository-four", commits: 1},
+				{name: "repository-one", commits: 12, dirty: true},
+				{name: "repository-two", commits: 3},
+				{name: "repository-three", gone: true},
+				{name: "repository-four", commits: 1},
 			},
-			"repository-one* · repository-two · repository-three · repository-four"},
+			"repository-one* · repository-two · repository-three · repository-four",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -134,6 +155,7 @@ func TestTaskToken(t *testing.T) {
 
 // paneListJSON lists herdr panes given as "pane=tab".
 func paneListJSON(t *testing.T, panes ...string) []byte {
+	t.Helper()
 	items := make([]map[string]any, 0, len(panes))
 	for _, p := range panes {
 		pane, tab, _ := strings.Cut(p, "=")
@@ -323,13 +345,25 @@ func TestRefreshSidebar_Scope(t *testing.T) {
 		scope  string
 		want   [][]string
 	}{
-		{"all open workspaces", []string{"w1=shop", "w2=blog", "w3=removed"}, "",
-			[][]string{reposReport("w2", "site main"), reposReport("w1", "api main")}},
-		{"one workspace", []string{"w1=shop", "w2=blog"}, "w2",
-			[][]string{reposReport("w2", "site main")}},
+		{
+			"all open workspaces",
+			[]string{"w1=shop", "w2=blog", "w3=removed"},
+			"",
+			[][]string{reposReport("w2", "site main"), reposReport("w1", "api main")},
+		},
+		{
+			"one workspace",
+			[]string{"w1=shop", "w2=blog"},
+			"w2",
+			[][]string{reposReport("w2", "site main")},
+		},
 		{"a herdr workspace that is not multiroot's", []string{"w1=shop", "w2=blog", "w9=scratch"}, "w9", nil},
-		{"not open in herdr", []string{"w2=blog"}, "",
-			[][]string{reposReport("w2", "site main")}},
+		{
+			"not open in herdr",
+			[]string{"w2=blog"},
+			"",
+			[][]string{reposReport("w2", "site main")},
+		},
 		{"id reused by another workspace", []string{"w1=scratch", "w2=blog"}, "w1", nil},
 	}
 	for _, tt := range tests {
@@ -402,6 +436,7 @@ func TestOwnCommandsRefreshTheSidebar(t *testing.T) {
 		run  func(t *testing.T, fail bool) *fakeHerdr
 	}{
 		{"open", func(t *testing.T, fail bool) *fakeHerdr {
+			t.Helper()
 			f := &fakeHerdr{handlers: createHandlers(t)}
 			withSidebar(t, f, fail)
 			m, _ := newOpenManager(t, f, shopWorkspace())
@@ -412,6 +447,7 @@ func TestOwnCommandsRefreshTheSidebar(t *testing.T) {
 			return f
 		}},
 		{"start", func(t *testing.T, fail bool) *fakeHerdr {
+			t.Helper()
 			f := &fakeHerdr{handlers: startHandlers(t)}
 			withSidebar(t, f, fail)
 			m, _ := newStartManager(t, f, shopWorkspace(), newFakeAdapter("claude"))
@@ -423,6 +459,7 @@ func TestOwnCommandsRefreshTheSidebar(t *testing.T) {
 			return f
 		}},
 		{"finish", func(t *testing.T, fail bool) *fakeHerdr {
+			t.Helper()
 			f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), nil)
 			withSidebar(t, f, fail)
 			m, _ := finishManager(t, f, statusTask("shop", "fix-auth", "w1", "w1:t2", "w1:p2"))

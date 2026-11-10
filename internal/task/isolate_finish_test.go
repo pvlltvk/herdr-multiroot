@@ -19,7 +19,7 @@ const finishTaskName = "fix-auth"
 
 func startIsolatedTask(t *testing.T, e *isolateEnv) {
 	t.Helper()
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: finishTaskName, Isolate: boolPtr(true)}); err != nil {
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: finishTaskName, Isolate: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	f := finishHerdr(t, workspaceListJSON(t, "w1=shop"), nil)
@@ -265,6 +265,7 @@ func TestFinishIsolated_CleanRemovesWorktreesOfReposWithoutAMainCheckout(t *test
 		repo func(t *testing.T) string
 	}{
 		{"worktree of a bare repo", func(t *testing.T) string {
+			t.Helper()
 			src := initRepo(t, "src")
 			bare := filepath.Join(t.TempDir(), "api.git")
 			runGit(t, src, "clone", "-q", "--bare", src, bare)
@@ -273,6 +274,7 @@ func TestFinishIsolated_CleanRemovesWorktreesOfReposWithoutAMainCheckout(t *test
 			return checkout
 		}},
 		{"separate git dir", func(t *testing.T) string {
+			t.Helper()
 			checkout := filepath.Join(t.TempDir(), "api")
 			if err := os.MkdirAll(checkout, 0o755); err != nil {
 				t.Fatal(err)
@@ -331,16 +333,17 @@ func TestFinishIsolated_DirtyRefusesAndChangesNothing(t *testing.T) {
 		change func(t *testing.T, wt string)
 		file   string
 	}{
-		{"tracked edit", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, "README.md"), "edited\n") }, "README.md"},
-		{"untracked file next to a copied file", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, ".env.local"), "x\n") }, ".env.local"},
-		{"new file in a copied directory", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, "config", "new.json"), "{}") }, "config/new.json"},
-		{"edited copied file that git ignores", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, ".env"), "SECRET=2\n") }, ".env"},
-		{"edited copied file in a copied directory", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, "config", "a.json"), "{}") }, "config/a.json"},
+		{"tracked edit", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, "README.md"), "edited\n") }, "README.md"},
+		{"untracked file next to a copied file", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, ".env.local"), "x\n") }, ".env.local"},
+		{"new file in a copied directory", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, "config", "new.json"), "{}") }, "config/new.json"},
+		{"edited copied file that git ignores", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, ".env"), "SECRET=2\n") }, ".env"},
+		{"edited copied file in a copied directory", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, "config", "a.json"), "{}") }, "config/a.json"},
 		{"commit on a detached HEAD", func(t *testing.T, wt string) {
+			t.Helper()
 			runGit(t, wt, "checkout", "-q", "--detach")
 			runGit(t, wt, "commit", "-q", "--allow-empty", "-m", "detached")
 		}, "1 commit not on any branch"},
-		{"file name with spaces and quotes", func(t *testing.T, wt string) { writeFile(t, filepath.Join(wt, oddName), "x\n") }, oddName},
+		{"file name with spaces and quotes", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, oddName), "x\n") }, oddName},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

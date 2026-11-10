@@ -196,7 +196,8 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case reposMsg, previewMsg, previewTickMsg:
 		return m, m.updateDetails(msg)
 	case finishDoneMsg:
-		return m, m.finished(msg)
+		m.finished(msg)
+		return m, nil
 	case actionDoneMsg:
 		m.busy = false
 		if msg.err == nil && msg.quit {
@@ -282,7 +283,7 @@ func (m *treeModel) workspaces() []workspace.Workspace {
 }
 
 func (m *treeModel) takenNames() []string {
-	var names []string
+	names := make([]string, 0, len(m.views))
 	for _, v := range m.views {
 		names = append(names, v.Workspace.Name)
 	}
@@ -489,7 +490,7 @@ func (m *treeModel) askFinish() tea.Cmd {
 	return nil
 }
 
-func (m *treeModel) finish(ts task.TaskStatus, force bool) tea.Cmd {
+func (m *treeModel) finish(ts task.Status, force bool) tea.Cmd {
 	m.busy, m.finishing = true, true
 	finish := m.opts.Finish
 	return func() tea.Msg {
@@ -502,16 +503,16 @@ func (m *treeModel) finish(ts task.TaskStatus, force bool) tea.Cmd {
 
 // finished shows a finish's notes or error. A refusal that force overrides
 // is offered once more with force; the task's work is backed up first.
-func (m *treeModel) finished(msg finishDoneMsg) tea.Cmd {
+func (m *treeModel) finished(msg finishDoneMsg) {
 	m.busy, m.finishing = false, false
 	refused := errors.Is(msg.err, task.ErrUncommitted) || errors.Is(msg.err, task.ErrAgentBusy)
 	if refused && !msg.force {
-		ts := task.TaskStatus{Task: task.Task{Workspace: msg.ws, Name: msg.name}}
+		ts := task.Status{Workspace: msg.ws, Name: msg.name}
 		m.prompt = &prompt{
 			text: fmt.Sprintf("Could not finish %s: %v\n\nForce: back up uncommitted work and finish? y/N", msg.name, msg.err),
 			yes:  func() tea.Cmd { return m.finish(ts, true) },
 		}
-		return nil
+		return
 	}
 	if msg.err != nil {
 		m.report = fmt.Sprintf("Could not finish %s: %v", msg.name, msg.err)
@@ -522,7 +523,6 @@ func (m *treeModel) finished(msg finishDoneMsg) tea.Cmd {
 		}
 	}
 	m.report += "\n\nPress any key."
-	return nil
 }
 
 // enter opens the selected workspace or goes to the selected task's tab. A
