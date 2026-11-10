@@ -55,6 +55,12 @@ func (m mapWorkspaces) Update(_ context.Context, oldName string, w workspace.Wor
 	return nil
 }
 
+func (m mapWorkspaces) Restore(current string, w workspace.Workspace) error {
+	delete(m, current)
+	m[w.Name] = w
+	return nil
+}
+
 func shopWorkspace() workspace.Workspace {
 	return workspace.Workspace{
 		Name:  "shop",

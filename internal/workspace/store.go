@@ -134,6 +134,22 @@ func (s *Store) Update(ctx context.Context, oldName string, w Workspace) error {
 	if err := w.Validate(ctx); err != nil {
 		return err
 	}
+	return s.replace(oldName, w)
+}
+
+// Restore writes w back over the workspace current without validating it,
+// for undoing an Update: the original may name a repo that is gone by now.
+func (s *Store) Restore(current string, w Workspace) error {
+	if err := ValidName(current); err != nil {
+		return err
+	}
+	if err := ValidName(w.Name); err != nil {
+		return err
+	}
+	return s.replace(current, w)
+}
+
+func (s *Store) replace(oldName string, w Workspace) error {
 	var buf bytes.Buffer
 	if err := toml.NewEncoder(&buf).Encode(w); err != nil {
 		return err

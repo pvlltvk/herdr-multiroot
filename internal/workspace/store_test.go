@@ -453,3 +453,36 @@ func TestUpdate_InvalidKeepsTheFile(t *testing.T) {
 		})
 	}
 }
+
+func TestRestore_WritesBackWithoutValidating(t *testing.T) {
+	api, gone := newRepo(t, "api"), newRepo(t, "gone")
+	s := NewStore(storeDir(t))
+	createWorkspaces(t, s, Workspace{Name: "shop", Repos: []Repo{{Path: api}, {Path: gone}}})
+	original, err := s.Get("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	edited := original
+	edited.Name, edited.Repos = "store", original.Repos[:1]
+	if err := s.Update(context.Background(), "shop", edited); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.RemoveAll(gone); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := s.Restore("store", original); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.Get("shop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, original) {
+		t.Errorf("Get(shop) = %+v, want %+v", got, original)
+	}
+	if files := listDir(t, s.dir); !reflect.DeepEqual(files, []string{"shop.toml"}) {
+		t.Errorf("files = %q, want only shop.toml", files)
+	}
+}

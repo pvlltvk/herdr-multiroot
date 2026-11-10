@@ -20,6 +20,7 @@ type WorkspaceSource interface {
 	List() ([]workspace.Workspace, error)
 	Get(name string) (workspace.Workspace, error)
 	Update(ctx context.Context, oldName string, w workspace.Workspace) error
+	Restore(current string, w workspace.Workspace) error
 	Remove(name string) error
 }
 

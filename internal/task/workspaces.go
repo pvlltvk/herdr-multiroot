@@ -94,7 +94,7 @@ func (m *Manager) updateWorkspace(ctx context.Context, oldName string, w workspa
 		return err
 	}
 	undoFile := func(err error) error {
-		return errors.Join(err, m.Workspaces.Update(ctx, w.Name, original))
+		return errors.Join(err, m.Workspaces.Restore(w.Name, original))
 	}
 	entry, ok := st.Workspaces[oldName]
 	if !ok {
