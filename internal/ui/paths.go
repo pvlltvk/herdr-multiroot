@@ -39,6 +39,18 @@ func ContextWorkspaceID(getenv func(string) string) string {
 	return ctx.WorkspaceID
 }
 
+// ContextTabID returns the herdr tab the plugin pane was opened from, which
+// herdr closes the pane with, or "" when herdr did not say.
+func ContextTabID(getenv func(string) string) string {
+	var ctx struct {
+		TabID string `json:"tab_id"`
+	}
+	if json.Unmarshal([]byte(getenv("HERDR_PLUGIN_CONTEXT_JSON")), &ctx) != nil {
+		return ""
+	}
+	return ctx.TabID
+}
+
 // resolvePath turns what the user typed into a clean absolute path: ~ is
 // home, a relative path is relative to base.
 func resolvePath(input, base, home string) string {

@@ -35,6 +35,11 @@ type Manager struct {
 	// Sidebar makes Open, Start and Finish refresh herdr's sidebar tokens
 	// for the workspace they changed.
 	Sidebar bool
+	// CallerTab, or else the tab of CallerPane, is the herdr tab the caller
+	// runs in. Finish leaves it for the caller to close, since closing it
+	// ends the caller.
+	CallerTab  string
+	CallerPane string
 }
 
 // Open makes sure the herdr workspace for name exists and focuses it. It

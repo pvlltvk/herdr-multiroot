@@ -137,3 +137,22 @@ func TestContextWorkspaceID(t *testing.T) {
 		}
 	}
 }
+
+func TestContextTabID(t *testing.T) {
+	for json, want := range map[string]string{
+		`{"workspace_id":"w3","tab_id":"w3:t2","focused_pane_id":"w3:p4"}`: "w3:t2",
+		"":          "",
+		"{not json": "",
+		`{}`:        "",
+	} {
+		got := ContextTabID(func(k string) string {
+			if k == "HERDR_PLUGIN_CONTEXT_JSON" {
+				return json
+			}
+			return ""
+		})
+		if got != want {
+			t.Errorf("ContextTabID(%q) = %q, want %q", json, got, want)
+		}
+	}
+}

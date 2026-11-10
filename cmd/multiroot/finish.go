@@ -30,8 +30,13 @@ func newFinishCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Finished task %s in workspace %s\n", args[1], args[0])
-			return err
+			if _, err := fmt.Fprintf(cmd.OutOrStdout(), "Finished task %s in workspace %s\n", args[1], args[0]); err != nil {
+				return err
+			}
+			if res.OwnTab == "" {
+				return nil
+			}
+			return m.Herdr.CloseTab(cmd.Context(), res.OwnTab)
 		},
 	}
 	cmd.Flags().BoolVar(&force, "force", false, "finish even if the agent is working or blocked, or its worktrees have uncommitted work (saved under refs/multiroot-backup/ first)")

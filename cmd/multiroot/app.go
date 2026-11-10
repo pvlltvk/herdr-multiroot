@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"path/filepath"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
@@ -41,7 +42,7 @@ func (a *app) manager() (*task.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &task.Manager{Store: a.tasks, Workspaces: a.workspaces, Herdr: h, WorktreeRoot: filepath.Join(data, "worktrees"), Sidebar: true}, nil
+	return &task.Manager{Store: a.tasks, Workspaces: a.workspaces, Herdr: h, WorktreeRoot: filepath.Join(data, "worktrees"), Sidebar: true, CallerPane: os.Getenv("HERDR_PANE_ID")}, nil
 }
 
 // localManager is a task manager for commands that work without herdr; its

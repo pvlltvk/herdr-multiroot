@@ -51,6 +51,7 @@ func runUI(_ *cobra.Command) error {
 	if err != nil {
 		return err
 	}
+	m.CallerTab = ui.ContextTabID(os.Getenv)
 	home, _ := os.UserHomeDir()
 	return ui.RunTree(ui.TreeOptions{
 		Overview:              m.Overview,
@@ -65,6 +66,7 @@ func runUI(_ *cobra.Command) error {
 		UpdateWorkspace: m.UpdateWorkspace,
 		RemoveWorkspace: m.RemoveWorkspace,
 		Finish:          m.Finish,
+		CloseTab:        m.Herdr.CloseTab,
 		Agents:          slices.Sorted(maps.Keys(adapter.Builtin())),
 		Start:           m.Start,
 		Create:          a.workspaces.Create,

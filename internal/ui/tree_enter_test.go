@@ -38,6 +38,10 @@ func (r *actionRecorder) focus(ctx context.Context, ws, name string) error {
 	return r.record(ctx, "focus "+ws+"/"+name)
 }
 
+func (r *actionRecorder) closeTab(ctx context.Context, id string) error {
+	return r.record(ctx, "close "+id)
+}
+
 func (r *actionRecorder) list() []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()

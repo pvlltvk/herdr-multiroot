@@ -206,3 +206,36 @@ func TestTreeFinishCtrlC(t *testing.T) {
 		}
 	})
 }
+
+func TestTreeFinishFromItsOwnTabClosesTheTabAfterTheNotes(t *testing.T) {
+	r := &finishRecorder{replies: []finishReply{{res: task.FinishResult{
+		Notes:  []string{"saved work from api's worktree as refs/multiroot-backup/shop/fix-auth/20261110T063932Z"},
+		OwnTab: "w1:t2",
+	}}}}
+	closer := &actionRecorder{}
+	m := newTestTree(t, TreeOptions{Finish: r.finish, CloseTab: closer.closeTab}, treeViews(), 80, 24)
+	m.Update(press("j"))
+	m.Update(press("j"))
+
+	m.Update(press("F"))
+	_, cmd := m.Update(press("y"))
+	m.Update(runUntil[finishDoneMsg](t, cmd))
+
+	out := view(m)
+	if !strings.Contains(out, "refs/multiroot-backup/shop/fix-auth/") || !strings.Contains(out, "Press any key to close its tab and this popup.") {
+		t.Fatalf("notes or the closing hint not shown:\n%s", out)
+	}
+	if len(closer.list()) != 0 {
+		t.Fatalf("closed the tab before the notes were read: %q", closer.list())
+	}
+
+	_, cmd = m.Update(press("x"))
+	_, cmd = m.Update(runUntil[actionDoneMsg](t, cmd))
+
+	if got := closer.list(); !slices.Equal(got, []string{"close w1:t2"}) {
+		t.Errorf("calls = %q, want the task's tab closed", got)
+	}
+	if !isQuit(cmd) {
+		t.Error("the popup stayed open after closing its tab")
+	}
+}

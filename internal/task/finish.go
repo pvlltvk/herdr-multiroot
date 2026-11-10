@@ -21,13 +21,18 @@ var (
 // FinishResult is what the user should know after a finish.
 type FinishResult struct {
 	Notes []string
+	// OwnTab is the task's tab when the caller runs in it: finish left it
+	// open, and the caller closes it once it has shown the notes.
+	OwnTab string
 }
 
 // Finish closes the task's tab, removes an isolated task's worktrees and its
 // branches that have nothing new, and removes the task from state. A working
 // or blocked agent, or uncommitted work in a worktree, are only finished with
 // force, which first saves that work under a backup ref; a branch with
-// commits is always kept.
+// commits is always kept. Run from inside the task's tab, finish leaves the
+// tab open and returns it as OwnTab: closing it would end the caller before
+// the rest is done.
 func (m *Manager) Finish(ctx context.Context, workspace, name string, force bool) (FinishResult, error) {
 	res, err := m.finish(ctx, workspace, name, force)
 	if err == nil {
@@ -60,6 +65,12 @@ func (m *Manager) finish(ctx context.Context, workspace, name string, force bool
 	if busy := live[0].busy; !force && busy != "" {
 		return FinishResult{}, fmt.Errorf("task %s/%s is %s: %w", workspace, name, busy, ErrAgentBusy)
 	}
+	ownTab := false
+	if status != StatusClosed {
+		if ownTab, err = m.inCallersTab(ctx, t.Herdr.TabID); err != nil {
+			return FinishResult{}, err
+		}
+	}
 
 	var res FinishResult
 	var wts []taskWorktree
@@ -79,7 +90,7 @@ func (m *Manager) finish(ctx context.Context, workspace, name string, force bool
 		}
 	}
 
-	if status != StatusClosed {
+	if status != StatusClosed && !ownTab {
 		if err := m.Herdr.CloseTab(ctx, t.Herdr.TabID); err != nil && !errors.Is(err, herdr.ErrTabNotFound) {
 			return FinishResult{}, err
 		}
@@ -91,7 +102,7 @@ func (m *Manager) finish(ctx context.Context, workspace, name string, force bool
 			return res, fmt.Errorf("finish %s/%s: the task is kept so finish can run again: %w", workspace, name, err)
 		}
 	}
-	return res, m.Store.Update(func(st *State) error {
+	err = m.Store.Update(func(st *State) error {
 		var kept []Task
 		for _, o := range st.Tasks {
 			if o.Workspace != workspace || o.Name != name {
@@ -101,4 +112,28 @@ func (m *Manager) finish(ctx context.Context, workspace, name string, force bool
 		st.Tasks = kept
 		return nil
 	})
+	if err == nil && ownTab {
+		res.OwnTab = t.Herdr.TabID
+	}
+	return res, err
+}
+
+// inCallersTab reports whether the caller runs in tab.
+func (m *Manager) inCallersTab(ctx context.Context, tab string) (bool, error) {
+	if m.CallerTab != "" {
+		return m.CallerTab == tab, nil
+	}
+	if m.CallerPane == "" {
+		return false, nil
+	}
+	panes, err := m.Herdr.ListPanes(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, p := range panes {
+		if p.ID == m.CallerPane {
+			return p.TabID == tab, nil
+		}
+	}
+	return false, nil
 }

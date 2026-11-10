@@ -49,6 +49,9 @@ type TreeOptions struct {
 	UpdateWorkspace       func(ctx context.Context, oldName string, w workspace.Workspace) error
 	RemoveWorkspace       func(ctx context.Context, name string) error
 	Finish                FinishFunc
+	// CloseTab closes the task's tab after a finish run from inside it,
+	// once its notes are read; the popup closes with it.
+	CloseTab func(ctx context.Context, tabID string) error
 
 	// For the start, new and import forms.
 	Agents               []string
@@ -128,6 +131,7 @@ type treeModel struct {
 	prompt      *prompt
 	finishing   bool   // a finish is running; it is not cut short
 	report      string // a finish's outcome, shown until a key
+	ownTab      string // the finished task's tab the popup belongs to, closed after the report
 }
 
 // startScreen runs the start form as one of the tree's screens.
@@ -394,6 +398,10 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.report != "" {
 		m.report = ""
+		if id := m.ownTab; id != "" {
+			m.ownTab = ""
+			return m.closeOwnTab(id)
+		}
 		return m.reload()
 	}
 	if m.help {
@@ -521,8 +529,22 @@ func (m *treeModel) finished(msg finishDoneMsg) {
 		for _, n := range msg.res.Notes {
 			m.report += "\n" + n
 		}
+		if m.ownTab = msg.res.OwnTab; m.ownTab != "" {
+			m.report += "\n\nPress any key to close its tab and this popup."
+			return
+		}
 	}
 	m.report += "\n\nPress any key."
+}
+
+// closeOwnTab closes the tab the popup belongs to, which herdr closes the
+// popup with; quitting covers a herdr that does not.
+func (m *treeModel) closeOwnTab(id string) tea.Cmd {
+	closeTab := m.opts.CloseTab
+	if closeTab == nil {
+		return tea.Quit
+	}
+	return m.run(actionTimeout, "", true, func(ctx context.Context) error { return closeTab(ctx, id) })
 }
 
 // enter opens the selected workspace or goes to the selected task's tab. A
