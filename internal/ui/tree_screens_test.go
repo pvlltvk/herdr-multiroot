@@ -172,3 +172,115 @@ func TestTreeStartNeedsAWorkspace(t *testing.T) {
 		t.Errorf("no hint to create a workspace first:\n%s", view(m))
 	}
 }
+
+// startSubForm opens the start form's own "+ New workspace…" form from the
+// tree, with a task name typed.
+func startSubForm(t *testing.T, m *treeModel) *startScreen {
+	t.Helper()
+	m.Update(press("s"))
+	sf, ok := m.screen.(*startScreen)
+	if !ok {
+		t.Fatalf("screen = %T, want the start form", m.screen)
+	}
+	sf.name = "half-typed"
+	sf.ws = newWorkspaceEntry
+	sf.openSub()
+	if !strings.Contains(view(m), "multiroot · new workspace") {
+		t.Fatalf("new workspace form not shown:\n%s", view(m))
+	}
+	return sf
+}
+
+func TestTreeStartFormsNewWorkspaceEscReturnsToTheStartForm(t *testing.T) {
+	m := screenTree(t, &startRecorder{})
+	sf := startSubForm(t, m)
+
+	m.Update(formBackMsg{})
+
+	if m.screen != sf || !strings.Contains(view(m), "start a task") {
+		t.Fatalf("esc in the start form's new workspace form left the start form:\n%s", view(m))
+	}
+	if sf.name != "half-typed" {
+		t.Errorf("task name = %q, want the typed name kept", sf.name)
+	}
+}
+
+func TestTreeStartFormsNewWorkspaceSaveSelectsItInTheStartForm(t *testing.T) {
+	m := screenTree(t, &startRecorder{})
+	sf := startSubForm(t, m)
+
+	m.Update(workspaceSavedMsg{w: workspace.Workspace{Name: "blog", Repos: repos(1)}})
+
+	if m.screen != sf || !strings.Contains(view(m), "start a task") {
+		t.Fatalf("saving in the start form's new workspace form left the start form:\n%s", view(m))
+	}
+	if sf.ws != "blog" || sf.name != "half-typed" {
+		t.Errorf("workspace %q, task name %q: want blog selected and the typed name kept", sf.ws, sf.name)
+	}
+}
+
+func TestTreeSelectsASavedWorkspaceAfterALoadThatStartedBefore(t *testing.T) {
+	m := screenTree(t, &startRecorder{})
+	m.Update(press("n"))
+	m.Update(workspaceSavedMsg{w: workspace.Workspace{Name: "blog", Repos: repos(1)}})
+
+	m.Update(overviewMsg{views: treeViews()})
+	views := append([]task.WorkspaceView{{Workspace: workspace.Workspace{Name: "blog", Repos: repos(1)}}}, treeViews()...)
+	m.Update(overviewMsg{views: views})
+
+	if got := selected(t, m); !strings.HasPrefix(got, "blog") {
+		t.Errorf("selected %q, want the new workspace blog once a load has it", got)
+	}
+}
+
+func TestTreeMovingDropsTheWaitForASavedWorkspace(t *testing.T) {
+	m := screenTree(t, &startRecorder{})
+	m.Update(press("n"))
+	m.Update(workspaceSavedMsg{w: workspace.Workspace{Name: "blog", Repos: repos(1)}})
+	m.Update(overviewMsg{views: treeViews()})
+	m.Update(press("j"))
+	was := selected(t, m)
+
+	views := append([]task.WorkspaceView{{Workspace: workspace.Workspace{Name: "blog", Repos: repos(1)}}}, treeViews()...)
+	m.Update(overviewMsg{views: views})
+
+	if got := selected(t, m); got != was {
+		t.Errorf("selected %q, want %q: the user moved before blog appeared", got, was)
+	}
+}
+
+func TestTreeCtrlCWaitsForARunningSave(t *testing.T) {
+	saving := func(t *testing.T, s subForm) {
+		t.Helper()
+		switch f := s.(type) {
+		case *wsForm:
+			f.saving = true
+		case *importForm:
+			f.form = newWorkspaceForm(wsFormOptions{Title: "import"})
+			f.form.saving = true
+		case *startScreen:
+			f.ws = newWorkspaceEntry
+			f.openSub()
+			f.sub.(*wsForm).saving = true
+		default:
+			t.Fatalf("screen %T", s)
+		}
+	}
+	for _, k := range []string{"n", "i", "e", "s"} {
+		t.Run(k, func(t *testing.T) {
+			m := newTestTree(t, TreeOptions{
+				Agents:          []string{"claude"},
+				Start:           (&startRecorder{}).start,
+				Create:          func(context.Context, workspace.Workspace) error { return nil },
+				UpdateWorkspace: func(context.Context, string, workspace.Workspace) error { return nil },
+				Home:            t.TempDir(),
+			}, treeViews(), 80, 24)
+			m.Update(press(k))
+			saving(t, m.screen)
+
+			if _, cmd := m.Update(ctrlC()); isQuit(cmd) {
+				t.Errorf("ctrl+c while the %s form saves closed the popup", k)
+			}
+		})
+	}
+}

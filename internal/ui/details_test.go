@@ -239,3 +239,23 @@ func TestTreeWithDetailsFitsASmallPopup(t *testing.T) {
 		t.Errorf("selected %q, want the seventh task:\n%s", got, view(m))
 	}
 }
+
+func TestDetailsReadTheReposAgainAfterAnEdit(t *testing.T) {
+	var reads []string
+	read := func(ctx context.Context, w workspace.Workspace) []task.RepoState {
+		reads = append(reads, w.Name)
+		return repoStates(ctx, w)
+	}
+	m := newTestTree(t, TreeOptions{RepoStates: read}, detailViews(), 120, 30)
+	_, cmd := m.Update(press("j"))
+	m.Update(runUntil[reposMsg](t, cmd))
+
+	m.screen = newWorkspaceForm(wsFormOptions{Title: "edit workspace"})
+	_, cmd = m.Update(workspaceSavedMsg{w: workspace.Workspace{Name: "shop"}})
+	_, cmd = m.Update(runUntil[overviewMsg](t, cmd))
+	runUntil[reposMsg](t, cmd)
+
+	if want := []string{"shop", "shop"}; !slices.Equal(reads, want) {
+		t.Errorf("repo reads = %q, want shop read again after its edit", reads)
+	}
+}

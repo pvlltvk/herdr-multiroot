@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -256,6 +257,23 @@ func TestTreeQuits(t *testing.T) {
 			if _, cmd := m.Update(k); !isQuit(cmd) {
 				t.Errorf("%s did not quit", name)
 			}
+		})
+	}
+}
+
+func TestTreeFitsAPopupWithRoomForTwoRowsOrFewer(t *testing.T) {
+	var views []task.WorkspaceView
+	for i := range 4 {
+		views = append(views, task.WorkspaceView{Workspace: workspace.Workspace{Name: fmt.Sprintf("ws%02d", i), Repos: repos(1)}})
+	}
+	for _, h := range []int{5, 6, 7} {
+		t.Run(strconv.Itoa(h), func(t *testing.T) {
+			m := newTestTree(t, TreeOptions{}, views, 40, h)
+			for range views {
+				assertFitsIn(t, m, 40, h)
+				m.Update(press("j"))
+			}
+			assertFitsIn(t, m, 40, h)
 		})
 	}
 }

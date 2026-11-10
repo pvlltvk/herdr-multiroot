@@ -82,6 +82,9 @@ type actionDoneMsg struct {
 	done string // the notice on success
 }
 
+// ownTabClosedMsg reports closing the tab of a task finished from inside it.
+type ownTabClosedMsg struct{ err error }
+
 type finishDoneMsg struct {
 	ws    string
 	name  string
@@ -127,9 +130,10 @@ type treeModel struct {
 	notice  string // the outcome of the last action, until the next key
 
 	screen      subForm // a form shown in place of the tree
-	selectAfter *rowKey // the row to select after the next load
+	selectAfter *rowKey // a saved row to select once a load has it
 	prompt      *prompt
 	finishing   bool   // a finish is running; it is not cut short
+	removing    bool   // a delete is running; it is not cut short
 	report      string // a finish's outcome, shown until a key
 	ownTab      string // the finished task's tab the popup belongs to, closed after the report
 }
@@ -202,8 +206,15 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case finishDoneMsg:
 		m.finished(msg)
 		return m, nil
-	case actionDoneMsg:
+	case ownTabClosedMsg:
 		m.busy = false
+		if msg.err == nil {
+			return m, tea.Quit
+		}
+		m.report = fmt.Sprintf("Could not close the tab: %v\n\nPress any key to try again.", msg.err)
+		return m, nil
+	case actionDoneMsg:
+		m.busy, m.removing = false, false
 		if msg.err == nil && msg.quit {
 			return m, tea.Quit
 		}
@@ -219,21 +230,27 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // updateScreen gives the open form what is not the tree's own: keys, window
 // sizes and the form's messages. Its result closes it.
 func (m *treeModel) updateScreen(msg tea.Msg) (tea.Cmd, bool) {
+	// The start form's own create forms report back to the start form.
+	if s, ok := m.screen.(*startScreen); ok && s.phase == phaseSub {
+		switch msg.(type) {
+		case workspaceSavedMsg, formBackMsg:
+			return m.screen.Update(msg), true
+		}
+	}
 	switch msg := msg.(type) {
 	case overviewMsg, refreshMsg, reposMsg, previewMsg, previewTickMsg, actionDoneMsg, finishDoneMsg:
 		return nil, false
 	case workspaceSavedMsg:
 		m.screen = nil
 		m.selectAfter = &rowKey{ws: msg.w.Name}
+		m.details.valid = false
 		return m.reload(), true
 	case formBackMsg:
 		m.screen = nil
 		return m.reload(), true
 	case tea.KeyPressMsg:
-		if msg.String() == "ctrl+c" {
-			if s, ok := m.screen.(*startScreen); !ok || !s.busy() {
-				return tea.Quit, true
-			}
+		if msg.String() == "ctrl+c" && !screenBusy(m.screen) {
+			return tea.Quit, true
 		}
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
@@ -374,33 +391,44 @@ func (m *treeModel) setViews(views []task.WorkspaceView) {
 			}
 		}
 	}
-	if m.selectAfter != nil {
-		was, m.selectAfter = m.selectAfter, nil
-	}
-	if was != nil {
-		for i, r := range m.rows {
-			if m.key(r) == *was {
-				m.cursor = i
-				break
-			}
-		}
+	// A load that started before a save does not have the saved row yet;
+	// the wait for it ends when a load has it or the user moves.
+	if m.selectAfter != nil && m.selectRow(*m.selectAfter) {
+		m.selectAfter = nil
+	} else if was != nil {
+		m.selectRow(*was)
 	}
 	m.cursor = min(m.cursor, max(len(m.rows)-1, 0))
 	m.scroll()
 }
 
+func (m *treeModel) selectRow(k rowKey) bool {
+	for i, r := range m.rows {
+		if m.key(r) == k {
+			m.cursor = i
+			return true
+		}
+	}
+	return false
+}
+
 func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 	if k.String() == "ctrl+c" {
-		if m.finishing {
+		switch {
+		case m.finishing || m.removing:
 			return nil
+		case m.ownTab == "":
+			return tea.Quit
+		case m.report == "":
+			return nil // the finished task's tab is being closed
 		}
-		return tea.Quit
+		// Otherwise the notes of a task finished from inside its tab are
+		// shown: ctrl+c closes that tab, as any key does.
 	}
 	if m.report != "" {
 		m.report = ""
-		if id := m.ownTab; id != "" {
-			m.ownTab = ""
-			return m.closeOwnTab(id)
+		if m.ownTab != "" {
+			return m.closeOwnTab()
 		}
 		return m.reload()
 	}
@@ -478,6 +506,7 @@ func (m *treeModel) remove() tea.Cmd {
 	m.prompt = &prompt{
 		text: fmt.Sprintf("Delete workspace %s? Its repos are not touched. y/N", name),
 		yes: func() tea.Cmd {
+			m.removing = true
 			return m.run(actionTimeout, "Deleted "+name+".", false, func(ctx context.Context) error { return remove(ctx, name) })
 		},
 	}
@@ -538,13 +567,19 @@ func (m *treeModel) finished(msg finishDoneMsg) {
 }
 
 // closeOwnTab closes the tab the popup belongs to, which herdr closes the
-// popup with; quitting covers a herdr that does not.
-func (m *treeModel) closeOwnTab(id string) tea.Cmd {
-	closeTab := m.opts.CloseTab
+// popup with; quitting covers a herdr that does not. A failed close is
+// offered again.
+func (m *treeModel) closeOwnTab() tea.Cmd {
+	closeTab, id := m.opts.CloseTab, m.ownTab
 	if closeTab == nil {
 		return tea.Quit
 	}
-	return m.run(actionTimeout, "", true, func(ctx context.Context) error { return closeTab(ctx, id) })
+	m.busy = true
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
+		defer cancel()
+		return ownTabClosedMsg{err: closeTab(ctx, id)}
+	}
 }
 
 // enter opens the selected workspace or goes to the selected task's tab. A
@@ -575,6 +610,7 @@ func (m *treeModel) move(by int) tea.Cmd {
 		return nil
 	}
 	m.cursor = max(0, min(m.cursor+by, len(m.rows)-1))
+	m.selectAfter = nil
 	m.scroll()
 	return m.selectionChanged()
 }
@@ -639,7 +675,14 @@ func (m *treeModel) window() (start, end int, above, below bool) {
 		below = true
 		avail--
 	}
-	return m.offset, min(m.offset+max(avail, 1), n), above, below
+	// Too short for both markers and a row: the row wins.
+	if avail < 1 && above {
+		above, avail = false, avail+1
+	}
+	if avail < 1 && below {
+		below, avail = false, avail+1
+	}
+	return m.offset, min(m.offset+avail, n), above, below
 }
 
 // scroll moves the window so the selected row is shown.

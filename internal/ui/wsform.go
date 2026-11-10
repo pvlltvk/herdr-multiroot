@@ -158,6 +158,8 @@ func (m *wsForm) setFocus(f wsFocus) tea.Cmd {
 	return nil
 }
 
+func (m *wsForm) busy() bool { return m.saving }
+
 func (m *wsForm) Update(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case saveFailedMsg:

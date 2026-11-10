@@ -230,12 +230,56 @@ func TestTreeFinishFromItsOwnTabClosesTheTabAfterTheNotes(t *testing.T) {
 	}
 
 	_, cmd = m.Update(press("x"))
-	_, cmd = m.Update(runUntil[actionDoneMsg](t, cmd))
+	_, cmd = m.Update(runUntil[ownTabClosedMsg](t, cmd))
 
 	if got := closer.list(); !slices.Equal(got, []string{"close w1:t2"}) {
 		t.Errorf("calls = %q, want the task's tab closed", got)
 	}
 	if !isQuit(cmd) {
 		t.Error("the popup stayed open after closing its tab")
+	}
+}
+
+// ownTabTree has finished fix-auth from inside its own tab and shows the
+// notes.
+func ownTabTree(t *testing.T, closer *actionRecorder) *treeModel {
+	t.Helper()
+	r := &finishRecorder{replies: []finishReply{{res: task.FinishResult{OwnTab: "w1:t2"}}}}
+	m := newTestTree(t, TreeOptions{Finish: r.finish, CloseTab: closer.closeTab}, treeViews(), 80, 24)
+	m.Update(press("j"))
+	m.Update(press("j"))
+	m.Update(press("F"))
+	_, cmd := m.Update(press("y"))
+	m.Update(runUntil[finishDoneMsg](t, cmd))
+	return m
+}
+
+func TestTreeFinishFromItsOwnTabCtrlCAlsoClosesTheTab(t *testing.T) {
+	closer := &actionRecorder{}
+	m := ownTabTree(t, closer)
+
+	_, cmd := m.Update(ctrlC())
+	_, cmd = m.Update(runUntil[ownTabClosedMsg](t, cmd))
+
+	if got := closer.list(); !slices.Equal(got, []string{"close w1:t2"}) || !isQuit(cmd) {
+		t.Errorf("calls = %q, quit = %v; want the tab closed, then the popup", got, isQuit(cmd))
+	}
+}
+
+func TestTreeFinishFromItsOwnTabRetriesAFailedClose(t *testing.T) {
+	closer := &actionRecorder{err: errors.New("server busy")}
+	m := ownTabTree(t, closer)
+
+	_, cmd := m.Update(press("x"))
+	_, cmd = m.Update(runUntil[ownTabClosedMsg](t, cmd))
+	if isQuit(cmd) || !strings.Contains(view(m), "server busy") {
+		t.Fatalf("want the close error shown and the popup kept:\n%s", view(m))
+	}
+	closer.err = nil
+	_, cmd = m.Update(press("x"))
+	_, cmd = m.Update(runUntil[ownTabClosedMsg](t, cmd))
+
+	if got := closer.list(); !slices.Equal(got, []string{"close w1:t2", "close w1:t2"}) || !isQuit(cmd) {
+		t.Errorf("calls = %q, quit = %v; want a second close, then the popup closed", got, isQuit(cmd))
 	}
 }

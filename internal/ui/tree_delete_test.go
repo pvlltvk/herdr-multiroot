@@ -90,3 +90,17 @@ func TestTreeCtrlCQuitsAtThePrompt(t *testing.T) {
 		t.Error("ctrl+c at the prompt did not quit")
 	}
 }
+
+func TestTreeCtrlCWaitsForARunningDelete(t *testing.T) {
+	m := deleteTree(t, &actionRecorder{})
+	m.Update(press("d"))
+	_, cmd := m.Update(press("y"))
+
+	if _, c := m.Update(ctrlC()); isQuit(c) {
+		t.Fatal("ctrl+c while a delete runs closed the popup")
+	}
+	m.Update(runUntil[actionDoneMsg](t, cmd))
+	if _, c := m.Update(ctrlC()); !isQuit(c) {
+		t.Error("ctrl+c after the delete did not quit")
+	}
+}

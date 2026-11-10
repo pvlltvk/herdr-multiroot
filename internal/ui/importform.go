@@ -41,6 +41,8 @@ func newImportForm(o importFormOptions) *importForm {
 	return m
 }
 
+func (m *importForm) busy() bool { return m.form != nil && m.form.busy() }
+
 func (m *importForm) Update(msg tea.Msg) tea.Cmd {
 	if m.form != nil {
 		return m.form.Update(msg)

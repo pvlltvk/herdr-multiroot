@@ -216,7 +216,7 @@ func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case formBackMsg:
 			return m, m.closeSub(m.ws, false)
 		case tea.KeyPressMsg:
-			if msg.String() == "ctrl+c" {
+			if msg.String() == "ctrl+c" && !screenBusy(m.sub) {
 				return m, tea.Quit
 			}
 		}
@@ -285,7 +285,13 @@ func goBack() tea.Msg { return formBackMsg{} }
 // busy reports a start that must not be cut short: until it has timed out
 // and is cancelling, leaving could stop it halfway.
 func (m *startForm) busy() bool {
-	return m.phase == phaseStarting && !m.cancelling
+	return m.phase == phaseStarting && !m.cancelling || m.phase == phaseSub && screenBusy(m.sub)
+}
+
+// screenBusy reports whether s runs something ctrl+c must not cut short.
+func screenBusy(s subForm) bool {
+	b, ok := s.(interface{ busy() bool })
+	return ok && b.busy()
 }
 
 // submit starts the task in the background so the UI keeps responding; the
