@@ -23,8 +23,8 @@ there yet.
 ## Install
 
 ```sh
-git clone <this repo> ~/Work/github/pvlltvk/herdr-multiroot
-cd ~/Work/github/pvlltvk/herdr-multiroot
+git clone https://github.com/pvlltvk/herdr-multiroot.git
+cd herdr-multiroot
 make build                  # builds bin/multiroot
 herdr plugin link "$PWD"    # registers the plugin with herdr
 ```
@@ -206,3 +206,7 @@ Commands are typed into the tab's shell, quoted for POSIX shells and zsh; fish
 may hit quoting edge cases.
 
 Design notes: [docs/design.md](docs/design.md).
+
+## License
+
+MIT, see [LICENSE](LICENSE).
