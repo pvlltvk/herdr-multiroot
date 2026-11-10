@@ -196,6 +196,7 @@ herdr-multiroot does not install it.
 make test          # unit tests
 make integration   # against an isolated herdr server (needs herdr ≥ 0.9.2)
 make lint          # go vet + golangci-lint
+make fmt           # gofumpt + goimports; CI runs make fmt-check tidy-check
 ```
 
 Integration tests start their own herdr server under `~/.cache/mrit-*` and a
