@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 
@@ -42,7 +43,11 @@ func (a *app) manager() (*task.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &task.Manager{Store: a.tasks, Workspaces: a.workspaces, Herdr: h, WorktreeRoot: filepath.Join(data, "worktrees"), Sidebar: true, CallerPane: os.Getenv("HERDR_PANE_ID")}, nil
+	self, err := os.Executable()
+	if err != nil {
+		return nil, fmt.Errorf("find the multiroot binary for agents' session hooks: %w", err)
+	}
+	return &task.Manager{Store: a.tasks, Workspaces: a.workspaces, Herdr: h, WorktreeRoot: filepath.Join(data, "worktrees"), Sidebar: true, CallerPane: os.Getenv("HERDR_PANE_ID"), Self: self}, nil
 }
 
 // localManager is a task manager for commands that work without herdr; its

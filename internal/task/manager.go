@@ -41,6 +41,8 @@ type Manager struct {
 	// ends the caller.
 	CallerTab  string
 	CallerPane string
+	// Self is the multiroot binary that agents' session hooks run.
+	Self string
 }
 
 // Open makes sure the herdr workspace for name exists and focuses it. It

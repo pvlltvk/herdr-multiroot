@@ -4,6 +4,7 @@ package itest
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -73,10 +74,12 @@ path = %q
 		t.Fatalf("tasks = %+v, want 1", st.Tasks)
 	}
 	tk := st.Tasks[0]
-	wantArgs := []string{"--append-system-prompt-file", notes, "--add-dir", web}
+	hooks := filepath.Join(e.stateDir(), "claude-hooks.json")
+	wantArgs := []string{"--settings", hooks, "--append-system-prompt-file", notes, "--add-dir", web}
 	if strings.Join(got["arg"], "\x00") != strings.Join(wantArgs, "\x00") {
 		t.Errorf("claude args = %q, want %q", got["arg"], wantArgs)
 	}
+	e.assertClaudeHooksFile(hooks)
 	if c := got["cwd"]; len(c) != 1 || c[0] != api {
 		t.Errorf("claude cwd = %q, want %q", c, api)
 	}
@@ -124,6 +127,32 @@ path = %q
 	tabs = e.tabsByLabel(wsID)
 	if len(tabs["t1"]) != 1 || len(tabs["t3"]) != 0 || len(e.state().Tasks) != 2 {
 		t.Errorf("failed starts changed herdr or state: tabs = %+v, tasks = %+v", tabs, e.state().Tasks)
+	}
+}
+
+// assertClaudeHooksFile checks that the settings layer Claude got runs
+// this build's session hook, and that nothing was written to the agent's
+// own config under HOME.
+func (e *env) assertClaudeHooksFile(path string) {
+	e.t.Helper()
+	b, err := os.ReadFile(path)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	var settings struct {
+		Hooks map[string][]struct {
+			Hooks []struct{ Type, Command string } `json:"hooks"`
+		} `json:"hooks"`
+	}
+	if err := json.Unmarshal(b, &settings); err != nil {
+		e.t.Fatalf("%s: %v\n%s", path, err, b)
+	}
+	groups := settings.Hooks["SessionStart"]
+	if want := binPath + " hook claude-session"; len(settings.Hooks) != 1 || len(groups) != 1 || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Command != want {
+		e.t.Errorf("%s = %s, want one SessionStart hook running %q", path, b, want)
+	}
+	if _, err := os.Stat(e.path("home", ".claude")); !os.IsNotExist(err) {
+		e.t.Errorf("$HOME/.claude exists or cannot be checked: %v", err)
 	}
 }
 

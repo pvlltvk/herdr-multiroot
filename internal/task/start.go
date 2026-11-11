@@ -114,8 +114,11 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 	}
 
 	id := NewID()
-	launch, err := a.Start(adapter.Spec{TaskID: id, Dirs: dirs, Notes: notes})
+	launch, err := a.Start(adapter.Spec{TaskID: id, Dirs: dirs, Notes: notes, Self: m.Self, StateDir: m.Store.Dir()})
 	if err != nil {
+		return StartResult{}, err
+	}
+	if err := writeLaunchFiles(launch.Files); err != nil {
 		return StartResult{}, err
 	}
 	env := append([]string{"MULTIROOT_TASK_ID=" + id}, envList(w.Env)...)

@@ -78,8 +78,9 @@ setup = ["test -f ../api/done1 && touch ../api/done2"]
 	if c := got["cwd"]; len(c) != 1 || realPath(t, c[0]) != realPath(t, wtAPI) {
 		t.Errorf("claude cwd = %q, want %s", c, wtAPI)
 	}
-	if a := got["arg"]; len(a) != 2 || a[0] != "--add-dir" || realPath(t, a[1]) != realPath(t, wtWeb) {
-		t.Errorf("claude args = %q, want --add-dir %s", a, wtWeb)
+	hooks := filepath.Join(e.stateDir(), "claude-hooks.json")
+	if a := got["arg"]; len(a) != 4 || a[0] != "--settings" || a[1] != hooks || a[2] != "--add-dir" || realPath(t, a[3]) != realPath(t, wtWeb) {
+		t.Errorf("claude args = %q, want --settings %s --add-dir %s", a, hooks, wtWeb)
 	}
 	for _, f := range []string{"done1", "done2", ".env"} {
 		if !slices.Contains(got["file"], f) {

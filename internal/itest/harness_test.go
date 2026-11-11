@@ -98,7 +98,7 @@ func newEnv(t *testing.T) *env {
 	e := &env{t: t, dir: dir, fakeBin: filepath.Join(dir, "bin")}
 	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 
-	for _, d := range []string{"c", "s", "d", "bin"} {
+	for _, d := range []string{"c", "s", "d", "bin", "home"} {
 		if err := os.MkdirAll(filepath.Join(dir, d), 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -109,7 +109,7 @@ func newEnv(t *testing.T) *env {
 
 	for _, kv := range os.Environ() {
 		k, _, _ := strings.Cut(kv, "=")
-		if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "XDG_") || k == "SHELL" || k == "PATH" || k == "MULTIROOT_TASK_ID" {
+		if strings.HasPrefix(k, "HERDR_") || strings.HasPrefix(k, "XDG_") || k == "SHELL" || k == "PATH" || k == "HOME" || k == "MULTIROOT_TASK_ID" {
 			continue
 		}
 		e.vars = append(e.vars, kv)
@@ -118,6 +118,9 @@ func newEnv(t *testing.T) *env {
 		"XDG_CONFIG_HOME="+filepath.Join(dir, "c"),
 		"XDG_STATE_HOME="+filepath.Join(dir, "s"),
 		"XDG_DATA_HOME="+filepath.Join(dir, "d"),
+		// Agents' configs live under HOME; nothing multiroot does may
+		// write there.
+		"HOME="+filepath.Join(dir, "home"),
 		// The user's interactive shell may rewrite PATH in its rc files and
 		// pick up the real claude instead of the fake.
 		"SHELL=/bin/sh",

@@ -22,6 +22,9 @@ type fakeAdapter struct {
 	launch adapter.Launch
 	err    error
 	specs  []adapter.Spec
+	// resume is returned by Resume when set; resumed records the ids asked.
+	resume  *adapter.Launch
+	resumed []string
 }
 
 func (a *fakeAdapter) Name() string { return a.name }
@@ -29,6 +32,15 @@ func (a *fakeAdapter) Name() string { return a.name }
 func (a *fakeAdapter) Start(s adapter.Spec) (adapter.Launch, error) {
 	a.specs = append(a.specs, s)
 	return a.launch, a.err
+}
+
+func (a *fakeAdapter) Resume(sessionID string, s adapter.Spec) (adapter.Launch, bool) {
+	a.specs = append(a.specs, s)
+	a.resumed = append(a.resumed, sessionID)
+	if a.resume == nil {
+		return adapter.Launch{}, false
+	}
+	return *a.resume, true
 }
 
 func newFakeAdapter(name string) *fakeAdapter {

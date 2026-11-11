@@ -123,3 +123,6 @@ func (s *Store) flock(name string) (func() error, error) {
 	}
 	return f.Close, nil
 }
+
+// Dir is the directory that holds the state.
+func (s *Store) Dir() string { return s.dir }
