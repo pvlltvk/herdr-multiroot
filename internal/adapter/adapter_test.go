@@ -5,13 +5,19 @@ import (
 	"testing"
 )
 
-func TestBuiltin_ContainsClaude(t *testing.T) {
-	a, ok := Builtin()["claude"]
-	if !ok {
-		t.Fatal("Builtin() has no claude adapter")
+func TestBuiltin_HasClaudeAndCodex(t *testing.T) {
+	got := Builtin()
+	if len(got) != 2 {
+		t.Fatalf("Builtin() has %d adapters, want claude and codex", len(got))
 	}
-	if a.Name() != "claude" {
-		t.Fatalf("Name() = %q, want claude", a.Name())
+	for _, name := range []string{"claude", "codex"} {
+		a, ok := got[name]
+		if !ok {
+			t.Fatalf("Builtin() has no %s adapter", name)
+		}
+		if a.Name() != name {
+			t.Fatalf("Builtin()[%q].Name() = %q", name, a.Name())
+		}
 	}
 }
 

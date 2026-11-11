@@ -93,6 +93,12 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 	if err != nil {
 		return StartResult{}, err
 	}
+	var notesText []byte
+	if notes != "" {
+		if notesText, err = os.ReadFile(notes); err != nil {
+			return StartResult{}, fmt.Errorf("notes file: %w", err)
+		}
+	}
 
 	var wts []worktree
 	if isolate {
@@ -105,7 +111,7 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 	}
 
 	id := NewID()
-	launch, err := a.Start(adapter.Spec{TaskID: id, Dirs: dirs, Notes: notes, Self: m.Self, StateDir: m.Store.Dir()})
+	launch, err := a.Start(adapter.Spec{TaskID: id, Dirs: dirs, Notes: notes, NotesText: string(notesText), Self: m.Self, StateDir: m.Store.Dir()})
 	if err != nil {
 		return StartResult{}, err
 	}
@@ -168,7 +174,7 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 		return StartResult{}, fail(m.closeAfter(ctx, t.Herdr.TabID, err))
 	}
 
-	res := StartResult{Task: t}
+	res := StartResult{Task: t, Warnings: launch.Warnings}
 	if o.Focus {
 		if err := m.Herdr.FocusTab(ctx, t.Herdr.TabID); err != nil {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("task started, but its tab could not be focused: %v", err))

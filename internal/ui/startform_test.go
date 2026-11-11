@@ -485,3 +485,32 @@ func findStartedNoTick(cmd tea.Cmd) (tea.Msg, bool) {
 	}
 	return nil, false
 }
+
+func TestStartFormPicksCodexAndStartsWithIt(t *testing.T) {
+	r := &startRecorder{}
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude", "codex"}, Start: r.start})
+	pump(m, m.Init())
+	focused := func() string { return m.form.GetFocusedField().GetKey() }
+
+	pump(m, cmdOf(key("enter")))
+	for _, c := range "t1" {
+		pump(m, cmdOf(key(string(c))))
+	}
+	pump(m, cmdOf(key("enter")))
+	if focused() != "agent" {
+		t.Fatalf("focus = %q, want agent", focused())
+	}
+	pump(m, cmdOf(key("down")))
+	pump(m, cmdOf(key("down")))
+	pump(m, cmdOf(key("enter")))
+	if m.agent != "codex" {
+		t.Fatalf("agent = %q, want codex", m.agent)
+	}
+	if focused() != "isolate" {
+		t.Fatalf("focus = %q, want isolate", focused())
+	}
+	pump(m, cmdOf(key("enter")))
+	if r.count() != 1 || r.calls[0].Agent != "codex" {
+		t.Fatalf("start calls = %+v, want one with Agent codex", r.calls)
+	}
+}

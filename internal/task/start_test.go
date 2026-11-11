@@ -467,3 +467,47 @@ func TestStart_UsesClaude_WhenAgentAndDefaultAgentEmpty(t *testing.T) {
 		t.Fatalf("Agent = %q, want claude", res.Task.Agent)
 	}
 }
+
+func TestStart_PassesNotesTextToCodexNotThePath(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	notes := filepath.Join(home, "notes.md")
+	if err := os.WriteFile(notes, []byte("don't stop\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f := &fakeHerdr{handlers: startHandlers(t)}
+	ws := startWorkspace()
+	ws.Notes = "~/notes.md"
+	codex := adapter.NewCodex(
+		func() (string, error) { return "codex-cli 0.167.0", nil },
+		func() (string, error) { return "be terse", nil },
+	)
+	m, _ := newStartManager(t, f, ws, codex)
+
+	if _, err := m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Agent: "codex"}); err != nil {
+		t.Fatal(err)
+	}
+
+	cmd := paneCommand(t, f)
+	if !strings.Contains(cmd, "developer_instructions") || !strings.Contains(cmd, `don\u0027t stop`) || !strings.Contains(cmd, "be terse") {
+		t.Fatalf("pane command = %q, want developer_instructions with the user's instructions and the notes text", cmd)
+	}
+	if strings.Contains(cmd, notes) {
+		t.Fatalf("pane command = %q, want the notes text and not the path %q", cmd, notes)
+	}
+}
+
+func TestStart_ReportsLaunchWarnings(t *testing.T) {
+	f := &fakeHerdr{handlers: startHandlers(t)}
+	fake := newFakeAdapter("codex")
+	fake.launch.Warnings = []string{"codex 0.168.0 is untested: this task cannot be resumed"}
+	m, _ := newStartManager(t, f, startWorkspace(), fake)
+
+	res, err := m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Agent: "codex"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(res.Warnings, fake.launch.Warnings) {
+		t.Fatalf("Warnings = %q, want %q", res.Warnings, fake.launch.Warnings)
+	}
+}

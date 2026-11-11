@@ -6,7 +6,10 @@ package adapter
 type Spec struct {
 	TaskID string
 	Dirs   []string
-	Notes  string
+	// Notes is the notes file and NotesText its content, for agents that
+	// take the text rather than a path.
+	Notes     string
+	NotesText string
 	// Self is the multiroot binary and StateDir its state directory. With
 	// both set, an adapter that can resume adds a hook that reports the
 	// agent's session to multiroot.
@@ -15,11 +18,13 @@ type Spec struct {
 }
 
 // Launch is the command to run in the task's pane, the extra environment
-// it needs, and files that must exist before it runs.
+// it needs, files that must exist before it runs, and warnings for the
+// user about what this launch lacks.
 type Launch struct {
-	Argv  []string
-	Env   []string          // KEY=value
-	Files map[string][]byte // absolute path to content
+	Argv     []string
+	Env      []string          // KEY=value
+	Files    map[string][]byte // absolute path to content
+	Warnings []string
 }
 
 // Adapter knows how to start one coding agent.
@@ -33,6 +38,8 @@ type Adapter interface {
 
 // Builtin returns the adapters shipped with multiroot, keyed by name.
 func Builtin() map[string]Adapter {
-	c := Claude()
-	return map[string]Adapter{c.Name(): c}
+	return map[string]Adapter{"claude": Claude(), "codex": builtinCodex}
 }
+
+// builtinCodex is shared so `codex --version` runs at most once per process.
+var builtinCodex = NewCodex(codexVersion, codexUserInstructions)
