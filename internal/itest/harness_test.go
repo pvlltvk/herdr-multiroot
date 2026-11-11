@@ -37,6 +37,18 @@ if [ -n "$FAKE_CLAUDE_OUT" ]; then
     env | sed 's/^/env=/'
   } > "$FAKE_CLAUDE_OUT.tmp" && mv "$FAKE_CLAUDE_OUT.tmp" "$FAKE_CLAUDE_OUT"
 fi
+settings=""
+session="fake-$$"
+prev=""
+for a in "$@"; do
+  [ "$prev" = "--settings" ] && settings="$a"
+  [ "$prev" = "--resume" ] && session="$a"
+  prev="$a"
+done
+if [ -n "$settings" ]; then
+  hook=$(sed -n 's/.*"command": *"\(.*\)".*/\1/p' "$settings")
+  printf '{"session_id":"%s","cwd":"%s","transcript_path":"/tmp/fake-transcript.jsonl","hook_event_name":"SessionStart","source":"startup"}' "$session" "$(pwd)" | sh -c "$hook"
+fi
 echo "fake claude ready"
 while :; do sleep 1; done
 `

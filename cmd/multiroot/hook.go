@@ -14,10 +14,14 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
 	"github.com/pvlltvk/herdr-multiroot/internal/task"
 )
 
-const maxHookPayload = 1 << 20
+const (
+	maxHookPayload  = 1 << 20
+	hookReportDelay = time.Second
+)
 
 func newHookCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -110,11 +114,29 @@ func newHookWorkerCmd() *cobra.Command {
 				return err
 			}
 			out := cmd.OutOrStdout()
-			if err := a.localManager().RecordSession(cmd.Context(), r); err != nil {
+			m := a.localManager()
+			if err := m.RecordSession(cmd.Context(), r); err != nil {
 				logHookf(out, "%s: %v", r.Agent, err)
 				return nil
 			}
 			logHookf(out, "%s: stored session %s for task %s", r.Agent, r.SessionID, r.TaskID)
+			if m.Herdr == nil {
+				logHookf(out, "%s: resume not registered: %v", r.Agent, herdr.ErrNotFound)
+				return nil
+			}
+			if m.Self, err = os.Executable(); err != nil {
+				logHookf(out, "%s: resume not registered: %v", r.Agent, err)
+				return nil
+			}
+			// herdr's own Claude integration reports on SessionStart too;
+			// reporting after it keeps multiroot's resume command.
+			time.Sleep(hookReportDelay)
+			reg, err := m.RegisterResume(cmd.Context(), r.TaskID)
+			if err != nil {
+				logHookf(out, "%s: resume not registered: %v", r.Agent, err)
+				return nil
+			}
+			logHookf(out, "%s: registered %s %s seq=%d", r.Agent, r.TaskID, reg.PaneID, reg.Seq)
 			return nil
 		},
 	}

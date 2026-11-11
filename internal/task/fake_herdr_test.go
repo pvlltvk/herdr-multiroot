@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
@@ -25,10 +26,10 @@ func (f *fakeHerdr) Run(ctx context.Context, args ...string) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	if len(args) < 2 {
+	if len(args) == 0 {
 		return nil, fmt.Errorf("fake herdr: unexpected args %q", args)
 	}
-	h, ok := f.handlers[args[0]+" "+args[1]]
+	h, ok := f.handlers[strings.Join(args[:min(2, len(args))], " ")]
 	if !ok {
 		return nil, fmt.Errorf("fake herdr: unexpected command %q", args)
 	}

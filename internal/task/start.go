@@ -71,13 +71,9 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 		return StartResult{}, fmt.Errorf("base %q needs an isolated task", o.Base)
 	}
 	agent := cmp.Or(o.Agent, w.DefaultAgent, defaultAgent)
-	adapters := m.Adapters
-	if adapters == nil {
-		adapters = adapter.Builtin()
-	}
-	a, ok := adapters[agent]
-	if !ok {
-		return StartResult{}, fmt.Errorf("unknown agent %q", agent)
+	a, err := m.adapter(agent)
+	if err != nil {
+		return StartResult{}, err
 	}
 	st, err := m.Store.Load()
 	if err != nil {
@@ -93,14 +89,9 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 			return StartResult{}, err
 		}
 	}
-	var notes string
-	if w.Notes != "" {
-		if notes, err = workspace.ExpandPath(w.Notes); err != nil {
-			return StartResult{}, err
-		}
-		if _, err := os.Stat(notes); err != nil {
-			return StartResult{}, fmt.Errorf("notes file: %w", err)
-		}
+	notes, err := notesPath(w)
+	if err != nil {
+		return StartResult{}, err
 	}
 
 	var wts []worktree
@@ -209,6 +200,34 @@ func (m *Manager) closeAfter(ctx context.Context, tabID string, err error) error
 		return errors.Join(err, fmt.Errorf("close new tab: %w", closeErr))
 	}
 	return err
+}
+
+func (m *Manager) adapter(name string) (adapter.Adapter, error) {
+	adapters := m.Adapters
+	if adapters == nil {
+		adapters = adapter.Builtin()
+	}
+	a, ok := adapters[name]
+	if !ok {
+		return nil, fmt.Errorf("unknown agent %q", name)
+	}
+	return a, nil
+}
+
+// notesPath is the workspace's notes file, which must exist, or "" when it
+// has none.
+func notesPath(w workspace.Workspace) (string, error) {
+	if w.Notes == "" {
+		return "", nil
+	}
+	notes, err := workspace.ExpandPath(w.Notes)
+	if err != nil {
+		return "", err
+	}
+	if _, err := os.Stat(notes); err != nil {
+		return "", fmt.Errorf("notes file: %w", err)
+	}
+	return notes, nil
 }
 
 func (m *Manager) now() time.Time {
