@@ -31,7 +31,7 @@ func newRootCmd() *cobra.Command {
 		},
 	}
 	cmd.SetVersionTemplate("multiroot {{.Version}}\n")
-	cmd.AddCommand(newWsCmd(), newOpenCmd(), newStartCmd(), newLsCmd(), newFinishCmd(), newPluginCmd())
+	cmd.AddCommand(newWsCmd(), newOpenCmd(), newStartCmd(), newLsCmd(), newFinishCmd(), newPluginCmd(), newHookCmd())
 	return cmd
 }
 

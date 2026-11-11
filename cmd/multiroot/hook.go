@@ -1,0 +1,140 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
+)
+
+const maxHookPayload = 1 << 20
+
+func newHookCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:    "hook",
+		Short:  "Commands that agents' hooks run",
+		Hidden: true,
+		Args:   cobra.NoArgs,
+	}
+	cmd.AddCommand(newSessionHookCmd("claude"), newHookWorkerCmd())
+	return cmd
+}
+
+// newSessionHookCmd is the agent's SessionStart hook. The agent waits for
+// it and may show its output or exit code, so it only hands the payload to
+// a detached worker and always exits 0 without output; problems go to the
+// hook log.
+func newSessionHookCmd(agent string) *cobra.Command {
+	return &cobra.Command{
+		Use:  agent + "-session",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			a, err := newApp()
+			if err != nil {
+				return nil
+			}
+			log, err := openHookLog(a.tasks.Dir())
+			if err != nil {
+				return nil
+			}
+			defer func() { _ = log.Close() }()
+			if err := spawnSessionWorker(cmd.Context(), agent, cmd.InOrStdin(), log); err != nil {
+				logHookf(log, "%s-session: %v", agent, err)
+			}
+			return nil
+		},
+	}
+}
+
+func spawnSessionWorker(ctx context.Context, agent string, stdin io.Reader, log *os.File) error {
+	data, err := io.ReadAll(io.LimitReader(stdin, maxHookPayload+1))
+	if err != nil {
+		return fmt.Errorf("read payload: %w", err)
+	}
+	if len(data) > maxHookPayload {
+		return fmt.Errorf("payload is over %d bytes", maxHookPayload)
+	}
+	var payload struct {
+		SessionID      string `json:"session_id"`
+		Cwd            string `json:"cwd"`
+		TranscriptPath string `json:"transcript_path"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return fmt.Errorf("parse payload: %w", err)
+	}
+	taskID, paneID := os.Getenv("MULTIROOT_TASK_ID"), os.Getenv("HERDR_PANE_ID")
+	switch {
+	case taskID == "":
+		return errors.New("MULTIROOT_TASK_ID is not set")
+	case paneID == "":
+		return errors.New("HERDR_PANE_ID is not set")
+	case payload.SessionID == "":
+		return errors.New("payload has no session_id")
+	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// The worker waits for the ops lock, which start holds while the
+	// agent's first hook runs; in its own session, and with a context that
+	// is never cancelled, it outlives this hook.
+	worker := exec.CommandContext(context.WithoutCancel(ctx), self, "hook", "worker", //nolint:gosec // our own binary; payload values are argv words, no shell
+		"--agent", agent, "--task", taskID, "--pane", paneID, "--session", payload.SessionID,
+		"--cwd", payload.Cwd, "--transcript", payload.TranscriptPath)
+	worker.Stdout, worker.Stderr = log, log
+	worker.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := worker.Start(); err != nil {
+		return fmt.Errorf("start worker: %w", err)
+	}
+	return worker.Process.Release()
+}
+
+func newHookWorkerCmd() *cobra.Command {
+	var r task.SessionReport
+	cmd := &cobra.Command{
+		Use:  "worker",
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			a, err := newApp()
+			if err != nil {
+				return err
+			}
+			out := cmd.OutOrStdout()
+			if err := a.localManager().RecordSession(cmd.Context(), r); err != nil {
+				logHookf(out, "%s: %v", r.Agent, err)
+				return nil
+			}
+			logHookf(out, "%s: stored session %s for task %s", r.Agent, r.SessionID, r.TaskID)
+			return nil
+		},
+	}
+	f := cmd.Flags()
+	f.StringVar(&r.Agent, "agent", "", "")
+	f.StringVar(&r.TaskID, "task", "", "")
+	f.StringVar(&r.PaneID, "pane", "", "")
+	f.StringVar(&r.SessionID, "session", "", "")
+	f.StringVar(&r.Cwd, "cwd", "", "")
+	f.StringVar(&r.Transcript, "transcript", "", "")
+	return cmd
+}
+
+func openHookLog(stateDir string) (*os.File, error) {
+	if err := os.MkdirAll(stateDir, 0o700); err != nil {
+		return nil, err
+	}
+	return os.OpenFile(filepath.Join(stateDir, "hook.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+}
+
+func logHookf(w io.Writer, format string, args ...any) {
+	_, _ = fmt.Fprintf(w, "%s %s\n", time.Now().UTC().Format(time.RFC3339), fmt.Sprintf(format, args...))
+}

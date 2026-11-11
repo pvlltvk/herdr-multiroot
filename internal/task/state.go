@@ -62,6 +62,16 @@ func (s *State) Find(workspace, name string) *Task {
 	return nil
 }
 
+// FindID returns the task with the given id, or nil.
+func (s *State) FindID(id string) *Task {
+	for i := range s.Tasks {
+		if s.Tasks[i].ID == id {
+			return &s.Tasks[i]
+		}
+	}
+	return nil
+}
+
 // TasksIn returns the tasks of a workspace in stored order.
 func (s *State) TasksIn(workspace string) []Task {
 	var tasks []Task

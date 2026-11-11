@@ -1,0 +1,231 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/pvlltvk/herdr-multiroot/internal/task"
+)
+
+const (
+	hookTaskID = "aaaa1111"
+	hookPane   = "w1:p2"
+)
+
+type hookFixture struct {
+	env     testEnv
+	store   *task.Store
+	primary string
+}
+
+func newHookFixture(t *testing.T) hookFixture {
+	t.Helper()
+	e := newTestEnv(t)
+	t.Setenv(asMainEnv, "1")
+	t.Setenv("MULTIROOT_TASK_ID", hookTaskID)
+	t.Setenv("HERDR_PANE_ID", hookPane)
+
+	primary := t.TempDir()
+	store := task.NewStore(e.stateDir())
+	at := time.Date(2026, 11, 1, 12, 30, 0, 0, time.UTC)
+	err := store.Update(func(st *task.State) error {
+		st.Tasks = append(st.Tasks, task.Task{
+			ID:        hookTaskID,
+			Workspace: "shop",
+			Name:      "fix-auth",
+			Agent:     "claude",
+			Dirs:      []string{primary},
+			Herdr:     task.HerdrRef{WorkspaceID: "w1", TabID: "w1:t2", PaneID: hookPane},
+			CreatedAt: at,
+			UpdatedAt: at,
+		})
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return hookFixture{env: e, store: store, primary: primary}
+}
+
+func (f hookFixture) payload(sessionID string) string {
+	b, _ := json.Marshal(map[string]any{
+		"session_id":      sessionID,
+		"transcript_path": "/home/u/.claude/projects/x/" + sessionID + ".jsonl",
+		"cwd":             f.primary,
+		"hook_event_name": "SessionStart",
+		"source":          "startup",
+	})
+	return string(b)
+}
+
+func (f hookFixture) sessionID(t *testing.T) string {
+	t.Helper()
+	st, err := f.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st.Tasks[0].AgentSessionID
+}
+
+func (f hookFixture) hookLog() string {
+	b, _ := os.ReadFile(filepath.Join(f.env.stateDir(), "hook.log"))
+	return string(b)
+}
+
+func (f hookFixture) assertStateUnchanged(t *testing.T, before *task.State) {
+	t.Helper()
+	after, err := f.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(after, before) {
+		t.Fatalf("state changed: got %+v, want %+v", after, before)
+	}
+}
+
+func (f hookFixture) snapshot(t *testing.T) *task.State {
+	t.Helper()
+	st, err := f.store.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return st
+}
+
+func runHook(t *testing.T, stdin string, args ...string) (stdout, stderr string, err error) {
+	t.Helper()
+	cmd := newRootCmd()
+	var out, errb bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&errb)
+	cmd.SetIn(strings.NewReader(stdin))
+	cmd.SetArgs(append([]string{"hook"}, args...))
+	err = cmd.ExecuteContext(context.Background())
+	return out.String(), errb.String(), err
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+func assertSilentSuccess(t *testing.T, stdout, stderr string, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatalf("err = %v, want nil", err)
+	}
+	if stdout != "" || stderr != "" {
+		t.Fatalf("stdout = %q, stderr = %q, want both empty", stdout, stderr)
+	}
+}
+
+func TestHookCmd_StoresSessionID_WhenPayloadIsGood(t *testing.T) {
+	f := newHookFixture(t)
+
+	stdout, stderr, err := runHook(t, f.payload("sess-1"), "claude-session")
+	assertSilentSuccess(t, stdout, stderr, err)
+
+	waitFor(t, "the worker to store the session id", func() bool { return f.sessionID(t) == "sess-1" })
+	waitFor(t, "the worker to log its outcome", func() bool { return f.hookLog() != "" })
+}
+
+func TestHookCmd_LogsAndChangesNothing_WhenPayloadIsNotJSON(t *testing.T) {
+	f := newHookFixture(t)
+	before := f.snapshot(t)
+
+	stdout, stderr, err := runHook(t, "this is not json", "claude-session")
+	assertSilentSuccess(t, stdout, stderr, err)
+
+	waitFor(t, "hook.log to get an entry", func() bool { return f.hookLog() != "" })
+	f.assertStateUnchanged(t, before)
+}
+
+func TestHookCmd_LogsAndChangesNothing_WhenTaskIDMissingFromEnv(t *testing.T) {
+	f := newHookFixture(t)
+	t.Setenv("MULTIROOT_TASK_ID", "")
+	before := f.snapshot(t)
+
+	stdout, stderr, err := runHook(t, f.payload("sess-1"), "claude-session")
+	assertSilentSuccess(t, stdout, stderr, err)
+
+	waitFor(t, "hook.log to get an entry", func() bool { return f.hookLog() != "" })
+	f.assertStateUnchanged(t, before)
+}
+
+func TestHookCmd_IgnoresPayload_WhenItIsACodexBackgroundSession(t *testing.T) {
+	f := newHookFixture(t)
+	before := f.snapshot(t)
+	home := os.Getenv("HOME")
+	payload := `{"session_id":"bg-1","transcript_path":null,"cwd":` +
+		jsonString(filepath.Join(home, ".codex", "memories")) +
+		`,"hook_event_name":"SessionStart","source":"startup"}`
+
+	stdout, stderr, err := runHook(t, payload, "claude-session")
+	assertSilentSuccess(t, stdout, stderr, err)
+
+	waitFor(t, "the worker to log its outcome", func() bool { return strings.Contains(f.hookLog(), "ignored") })
+	f.assertStateUnchanged(t, before)
+}
+
+func TestHookCmd_ReturnsFast_WhenOpsLockIsHeld_ThenStoresAfterUnlock(t *testing.T) {
+	f := newHookFixture(t)
+	unlock, err := f.store.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlocked := false
+	defer func() {
+		if !unlocked {
+			_ = unlock()
+		}
+	}()
+
+	start := time.Now()
+	stdout, stderr, err := runHook(t, f.payload("sess-late"), "claude-session")
+	elapsed := time.Since(start)
+	assertSilentSuccess(t, stdout, stderr, err)
+	if elapsed > 500*time.Millisecond {
+		t.Fatalf("foreground took %v while the ops lock was held, want under 500ms", elapsed)
+	}
+	if got := f.sessionID(t); got != "" {
+		t.Fatalf("session id = %q while the ops lock was held, want none", got)
+	}
+
+	if err := unlock(); err != nil {
+		t.Fatal(err)
+	}
+	unlocked = true
+	waitFor(t, "the worker to store the session id", func() bool { return f.sessionID(t) == "sess-late" })
+}
+
+func TestHookCmd_LogsAndChangesNothing_WhenStdinExceedsOneMiB(t *testing.T) {
+	f := newHookFixture(t)
+	before := f.snapshot(t)
+	good := f.payload("sess-big")
+	payload := `{"pad":"` + strings.Repeat("A", 2<<20) + `",` + good[1:]
+
+	stdout, stderr, err := runHook(t, payload, "claude-session")
+	assertSilentSuccess(t, stdout, stderr, err)
+
+	waitFor(t, "hook.log to get an entry", func() bool { return f.hookLog() != "" })
+	time.Sleep(300 * time.Millisecond)
+	f.assertStateUnchanged(t, before)
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
