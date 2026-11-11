@@ -27,6 +27,11 @@ type hookFixture struct {
 
 func newHookFixture(t *testing.T) hookFixture {
 	t.Helper()
+	return newHookFixtureFor(t, "claude")
+}
+
+func newHookFixtureFor(t *testing.T, agent string) hookFixture {
+	t.Helper()
 	e := newTestEnv(t)
 	t.Setenv(asMainEnv, "1")
 	t.Setenv("MULTIROOT_TASK_ID", hookTaskID)
@@ -40,7 +45,7 @@ func newHookFixture(t *testing.T) hookFixture {
 			ID:        hookTaskID,
 			Workspace: "shop",
 			Name:      "fix-auth",
-			Agent:     "claude",
+			Agent:     agent,
 			Dirs:      []string{primary},
 			Herdr:     task.HerdrRef{WorkspaceID: "w1", TabID: "w1:t2", PaneID: hookPane},
 			CreatedAt: at,
@@ -140,6 +145,31 @@ func TestHookCmd_StoresSessionID_WhenPayloadIsGood(t *testing.T) {
 
 	waitFor(t, "the worker to store the session id", func() bool { return f.sessionID(t) == "sess-1" })
 	waitFor(t, "the worker to log its outcome", func() bool { return f.hookLog() != "" })
+}
+
+func TestHookCmd_CodexStoresSessionID_WhenPayloadIsGood(t *testing.T) {
+	f := newHookFixtureFor(t, "codex")
+
+	stdout, stderr, err := runHook(t, f.payload("sess-cx"), "codex-session")
+	assertSilentSuccess(t, stdout, stderr, err)
+
+	waitFor(t, "the worker to store the session id", func() bool { return f.sessionID(t) == "sess-cx" })
+	waitFor(t, "the worker to log its outcome", func() bool { return strings.Contains(f.hookLog(), "codex: stored session sess-cx") })
+}
+
+func TestHookCmd_CodexIgnoresPayload_WhenItIsABackgroundSession(t *testing.T) {
+	f := newHookFixtureFor(t, "codex")
+	before := f.snapshot(t)
+	home := os.Getenv("HOME")
+	payload := `{"session_id":"bg-1","transcript_path":null,"cwd":` +
+		jsonString(filepath.Join(home, ".codex", "memories")) +
+		`,"hook_event_name":"SessionStart","source":"startup"}`
+
+	stdout, stderr, err := runHook(t, payload, "codex-session")
+	assertSilentSuccess(t, stdout, stderr, err)
+
+	waitFor(t, "the worker to log its outcome", func() bool { return strings.Contains(f.hookLog(), "ignored") })
+	f.assertStateUnchanged(t, before)
 }
 
 func TestHookCmd_LogsAndChangesNothing_WhenPayloadIsNotJSON(t *testing.T) {

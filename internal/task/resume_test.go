@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -269,4 +270,71 @@ func TestRegisterResume_ReportsIncreasingSeq_WhenNowAdvances(t *testing.T) {
 	if first.Seq != startNow.UnixNano() || second.Seq <= first.Seq {
 		t.Fatalf("seqs = %d then %d, want %d then a larger one", first.Seq, second.Seq, startNow.UnixNano())
 	}
+}
+
+func codexResumeFixture(t *testing.T, codexVersion string) (*Manager, *fakeHerdr) {
+	t.Helper()
+	f := &fakeHerdr{handlers: versionHandlers(t, "0.9.5")}
+	ad := adapter.NewCodex(
+		func() (string, error) { return codexVersion + "\n", nil },
+		func() (string, error) { return "", nil },
+	)
+	m, store := newStartManager(t, f, startWorkspace(), ad)
+	m.Self = "/opt/multiroot"
+	tk := sampleTask(resumeTaskID)
+	tk.Agent = "codex"
+	seedTasks(t, store, tk)
+	return m, f
+}
+
+func TestRegisterResume_CodexReportsResumeCommandWithHook_WhenCodexIsTested(t *testing.T) {
+	m, f := codexResumeFixture(t, "codex-cli 0.167.0")
+
+	got, err := m.RegisterResume(context.Background(), resumeTaskID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seq := startNow.UnixNano()
+	if want := (ResumeRegistration{PaneID: "w1:p2", Seq: seq}); got != want {
+		t.Fatalf("registration = %+v, want %+v", got, want)
+	}
+	calls := reportAgentCalls(f)
+	if len(calls) != 1 {
+		t.Fatalf("report-agent calls = %q, want 1", calls)
+	}
+	call := calls[0]
+	wantHead := []string{
+		"pane", "report-agent", "w1:p2",
+		"--source", "multiroot", "--agent", "codex", "--state", "idle",
+		"--seq", strconv.FormatInt(seq, 10),
+		"--agent-session-id", "sess-" + resumeTaskID,
+		"--",
+		"env", "MULTIROOT_TASK_ID=" + resumeTaskID, "A=1", "B=2",
+		"codex", "resume", "sess-" + resumeTaskID, "-C", "/wt/api", "--add-dir", "/wt/web", "-c",
+	}
+	if len(call) != len(wantHead)+1 || !slices.Equal(call[:len(wantHead)], wantHead) {
+		t.Fatalf("argv = %q, want %q followed by the hook option", call, wantHead)
+	}
+	hook := call[len(call)-1]
+	command := adapter.ShellJoin([]string{"/opt/multiroot", "hook", "codex-session"})
+	for _, want := range []string{"hooks={SessionStart=", `command="` + command + `"`, `trusted_hash="sha256:`} {
+		if !strings.Contains(hook, want) {
+			t.Errorf("hook option %q lacks %q", hook, want)
+		}
+	}
+	if strings.Contains(strings.Join(call, " "), "developer_instructions") {
+		t.Errorf("argv %q has developer_instructions, want none on resume", call)
+	}
+}
+
+func TestRegisterResume_CodexFails_WhenCodexVersionIsUntested(t *testing.T) {
+	m, f := codexResumeFixture(t, "codex-cli 0.168.0")
+
+	_, err := m.RegisterResume(context.Background(), resumeTaskID)
+
+	if err == nil {
+		t.Fatal("err = nil, want an error")
+	}
+	assertNoReport(t, f)
 }

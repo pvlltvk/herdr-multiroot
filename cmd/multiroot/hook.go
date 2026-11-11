@@ -30,7 +30,7 @@ func newHookCmd() *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 	}
-	cmd.AddCommand(newSessionHookCmd("claude"), newHookWorkerCmd())
+	cmd.AddCommand(newSessionHookCmd("claude"), newSessionHookCmd("codex"), newHookWorkerCmd())
 	return cmd
 }
 

@@ -53,6 +53,40 @@ echo "fake claude ready"
 while :; do sleep 1; done
 `
 
+// fakeCodex runs the SessionStart hook Codex is given through `-c hooks=…`,
+// like the real one; under the same no-exec rule as fakeClaude.
+const fakeCodex = `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "codex-cli 0.167.0"
+  exit 0
+fi
+if [ -n "$FAKE_CODEX_OUT" ]; then
+  {
+    echo "cwd=$(pwd)"
+    for a in "$@"; do echo "arg=$a"; done
+    env | sed 's/^/env=/'
+  } > "$FAKE_CODEX_OUT.tmp" && mv "$FAKE_CODEX_OUT.tmp" "$FAKE_CODEX_OUT"
+fi
+session="fake-$$"
+dir=$(pwd)
+hooks=""
+prev=""
+for a in "$@"; do
+  [ "$prev" = "resume" ] && session="$a"
+  [ "$prev" = "-C" ] && dir="$a"
+  if [ "$prev" = "-c" ]; then
+    case "$a" in hooks=*) hooks="$a" ;; esac
+  fi
+  prev="$a"
+done
+if [ -n "$hooks" ]; then
+  hook=$(printf '%s' "$hooks" | sed -n 's/.*command="\([^"]*\)".*/\1/p')
+  printf '{"session_id":"%s","cwd":"%s","transcript_path":"/tmp/fake-transcript.jsonl","hook_event_name":"SessionStart","source":"startup"}' "$session" "$dir" | sh -c "$hook"
+fi
+echo "fake codex ready"
+while :; do sleep 1; done
+`
+
 func TestMain(m *testing.M) {
 	os.Exit(run(m))
 }
@@ -116,6 +150,10 @@ func newEnv(t *testing.T) *env {
 		}
 	}
 	if err := os.WriteFile(filepath.Join(e.fakeBin, "claude"), []byte(fakeClaude), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(e.fakeBin, "codex"), []byte(fakeCodex), 0o755); err != nil {
 		t.Fatal(err)
 	}
 
