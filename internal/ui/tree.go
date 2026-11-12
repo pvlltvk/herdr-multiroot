@@ -30,6 +30,9 @@ const finishTimeout = 5 * time.Minute
 // FinishFunc finishes a task; *task.Manager's Finish method satisfies it.
 type FinishFunc func(ctx context.Context, workspace, task string, force bool) (task.FinishResult, error)
 
+// ReopenFunc brings back a task; *task.Manager's Reopen method satisfies it.
+type ReopenFunc func(ctx context.Context, o task.ReopenOpts) (task.ReopenResult, error)
+
 // OverviewFunc lists the workspaces with their tasks; *task.Manager's
 // Overview method satisfies it.
 type OverviewFunc func(ctx context.Context) ([]task.WorkspaceView, error)
@@ -46,9 +49,11 @@ type TreeOptions struct {
 	PreviewEvery          time.Duration
 	OpenWorkspace         func(ctx context.Context, name string) error
 	FocusTask             func(ctx context.Context, workspace, task string) error
-	UpdateWorkspace       func(ctx context.Context, oldName string, w workspace.Workspace) error
-	RemoveWorkspace       func(ctx context.Context, name string) error
-	Finish                FinishFunc
+	// Reopen, when set, is what Enter on a task runs instead of FocusTask.
+	Reopen          ReopenFunc
+	UpdateWorkspace func(ctx context.Context, oldName string, w workspace.Workspace) error
+	RemoveWorkspace func(ctx context.Context, name string) error
+	Finish          FinishFunc
 	// CloseTab closes the task's tab after a finish run from inside it,
 	// once its notes are read; the popup closes with it.
 	CloseTab func(ctx context.Context, tabID string) error
@@ -84,6 +89,12 @@ type actionDoneMsg struct {
 
 // ownTabClosedMsg reports closing the tab of a task finished from inside it.
 type ownTabClosedMsg struct{ err error }
+
+type reopenDoneMsg struct {
+	name string
+	res  task.ReopenResult
+	err  error
+}
 
 type finishDoneMsg struct {
 	ws    string
@@ -134,7 +145,9 @@ type treeModel struct {
 	prompt      *prompt
 	finishing   bool   // a finish is running; it is not cut short
 	removing    bool   // a delete is running; it is not cut short
-	report      string // a finish's outcome, shown until a key
+	reopening   bool   // a reopen is running; it is not cut short
+	report      string // a finish's or reopen's outcome, shown until a key
+	quitOnKey   bool   // the key that dismisses the report also closes the popup
 	ownTab      string // the finished task's tab the popup belongs to, closed after the report
 }
 
@@ -213,6 +226,8 @@ func (m *treeModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.report = fmt.Sprintf("Could not close the tab: %v\n\nPress any key to try again.", msg.err)
 		return m, nil
+	case reopenDoneMsg:
+		return m, m.reopened(msg)
 	case actionDoneMsg:
 		m.busy, m.removing = false, false
 		if msg.err == nil && msg.quit {
@@ -238,7 +253,7 @@ func (m *treeModel) updateScreen(msg tea.Msg) (tea.Cmd, bool) {
 		}
 	}
 	switch msg := msg.(type) {
-	case overviewMsg, refreshMsg, reposMsg, previewMsg, previewTickMsg, actionDoneMsg, finishDoneMsg:
+	case overviewMsg, refreshMsg, reposMsg, previewMsg, previewTickMsg, actionDoneMsg, finishDoneMsg, reopenDoneMsg:
 		return nil, false
 	case workspaceSavedMsg:
 		m.screen = nil
@@ -415,7 +430,7 @@ func (m *treeModel) selectRow(k rowKey) bool {
 func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 	if k.String() == "ctrl+c" {
 		switch {
-		case m.finishing || m.removing:
+		case m.finishing || m.removing || m.reopening:
 			return nil
 		case m.ownTab == "":
 			return tea.Quit
@@ -427,6 +442,9 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 	}
 	if m.report != "" {
 		m.report = ""
+		if m.quitOnKey {
+			return tea.Quit
+		}
 		if m.ownTab != "" {
 			return m.closeOwnTab()
 		}
@@ -458,6 +476,10 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 		return m.remove()
 	case "F":
 		return m.askFinish()
+	case "R":
+		if ts, ok := m.selectedTask(); ok && m.opts.Reopen != nil {
+			return m.reopen(ts, true)
+		}
 	case "n":
 		return m.openScreen(newWorkspaceForm(wsFormOptions{Title: "new workspace", Dir: m.opts.Dir, Home: m.opts.Home, Taken: m.takenNames(), Agents: m.opts.Agents, Create: m.opts.Create}))
 	case "i":
@@ -582,8 +604,9 @@ func (m *treeModel) closeOwnTab() tea.Cmd {
 	}
 }
 
-// enter opens the selected workspace or goes to the selected task's tab. A
-// closed task has nowhere to go; its details say what to do instead.
+// enter opens the selected workspace or goes to the selected task, which
+// Reopen brings back when it is closed or stopped. Without Reopen, a closed
+// task has nowhere to go; its details say what to do instead.
 func (m *treeModel) enter() tea.Cmd {
 	if len(m.rows) == 0 {
 		return nil
@@ -592,6 +615,8 @@ func (m *treeModel) enter() tea.Cmd {
 	v := m.views[r.ws]
 	var run func(ctx context.Context) error
 	switch {
+	case r.task >= 0 && m.opts.Reopen != nil:
+		return m.reopen(v.Tasks[r.task], false)
 	case r.task < 0 && !v.Missing && m.opts.OpenWorkspace != nil:
 		name := v.Workspace.Name
 		run = func(ctx context.Context) error { return m.opts.OpenWorkspace(ctx, name) }
@@ -603,6 +628,42 @@ func (m *treeModel) enter() tea.Cmd {
 		return nil
 	}
 	return m.run(actionTimeout, "", true, run)
+}
+
+// reopen runs Reopen in the background. The manager decides from the live
+// status, so a row shown as running whose agent has exited is reopened too.
+func (m *treeModel) reopen(ts task.Status, fresh bool) tea.Cmd {
+	m.busy, m.reopening = true, true
+	m.setNotice("Reopening " + ts.Name + "…")
+	reopen := m.opts.Reopen
+	o := task.ReopenOpts{Workspace: ts.Workspace, Task: ts.Name, Fresh: fresh, Focus: true}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
+		defer cancel()
+		res, err := reopen(ctx, o)
+		return reopenDoneMsg{name: ts.Name, res: res, err: err}
+	}
+}
+
+// reopened closes the popup after a reopen, unless there is an error or a
+// warning to read first.
+func (m *treeModel) reopened(msg reopenDoneMsg) tea.Cmd {
+	m.busy, m.reopening = false, false
+	if msg.err != nil {
+		m.setNotice("! " + msg.err.Error())
+		return m.reload()
+	}
+	if len(msg.res.Warnings) == 0 {
+		return tea.Quit
+	}
+	m.setNotice("")
+	m.report = "Reopened " + msg.name + "."
+	for _, w := range msg.res.Warnings {
+		m.report += "\nwarning: " + w
+	}
+	m.report += "\n\nPress any key to close."
+	m.quitOnKey = true
+	return nil
 }
 
 func (m *treeModel) move(by int) tea.Cmd {
@@ -780,7 +841,8 @@ func (m *treeModel) treeLines() []string {
 
 const helpText = `multiroot · keys
 
-enter    open the workspace, or go to the task's tab
+enter    open the workspace, or go to the task (reopening it when closed or stopped)
+R        reopen the task with a fresh agent
 s        start a task in the workspace
 n        new workspace
 i        import a .code-workspace file

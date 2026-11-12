@@ -214,7 +214,13 @@ func (m *treeModel) taskDetails(ts task.Status) (head, tail []string) {
 	}
 	head = append(head, ts.Dirs...)
 	head = append(head, "── agent ──")
+	reopen := m.opts.Reopen != nil
+	if reopen && ts.Status == task.StatusStopped {
+		head = append(head, "agent stopped — Enter to reopen · R fresh")
+	}
 	switch {
+	case ts.Status == task.StatusClosed && reopen:
+		tail = []string{"tab closed — Enter to reopen · R fresh · F to finish"}
 	case ts.Status == task.StatusClosed:
 		tail = []string{"tab closed — F to finish"}
 	case m.details.previewErr != nil:

@@ -63,6 +63,7 @@ func runUI(_ *cobra.Command) error {
 			return err
 		},
 		FocusTask:       m.FocusTask,
+		Reopen:          m.Reopen,
 		UpdateWorkspace: m.UpdateWorkspace,
 		RemoveWorkspace: m.RemoveWorkspace,
 		Finish:          m.Finish,

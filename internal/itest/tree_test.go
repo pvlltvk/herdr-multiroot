@@ -89,6 +89,33 @@ func TestTreeEnterGoesToTheTasksTab(t *testing.T) {
 	})
 }
 
+func TestTreeEnterReopensClosedTask(t *testing.T) {
+	e := newEnv(t)
+	tk, _, out := e.startedWithSession()
+	e.herdrCmd("tab", "close", tk.Herdr.TabID)
+	eventually(t, 10*time.Second, "t1 to become closed", func() bool { return e.statusOf("t1") == "closed" })
+	p := e.runTree()
+
+	p.waitFor("the tree with t1", "└ t1")
+	p.text("j")
+	p.waitFor("t1 selected", ">   └ t1", "Enter to reopen")
+	p.keys("enter")
+
+	kv, _ := e.relaunched(out)
+	if !containsPair(kv["arg"], "--resume", tk.AgentSessionID) {
+		t.Errorf("claude args = %q, want --resume %s", kv["arg"], tk.AgentSessionID)
+	}
+	eventually(t, 10*time.Second, "t1's new tab to have the focus", func() bool {
+		now := e.state().Find("shop", "t1")
+		for _, tab := range e.tabsOf("shop") {
+			if tab.ID == now.Herdr.TabID && tab.ID != tk.Herdr.TabID {
+				return tab.Focused
+			}
+		}
+		return false
+	})
+}
+
 func TestTreeFinishesWithForceAfterARefusal(t *testing.T) {
 	e := newEnv(t)
 	api := e.repoWithCommit("api")
