@@ -1,0 +1,211 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+
+	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
+	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
+	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
+)
+
+var (
+	// ErrWorktreeGone is returned when reopening an isolated task whose
+	// worktree directory no longer exists.
+	ErrWorktreeGone = errors.New("the task's worktree is gone; finish the task")
+	// ErrRootPaneGone is returned when reopening a stopped task whose tab
+	// exists but whose root pane does not.
+	ErrRootPaneGone = errors.New("the task's root pane is gone; close the tab or finish the task")
+)
+
+// ReopenOpts selects the task to reopen.
+type ReopenOpts struct {
+	Workspace string
+	Task      string
+	Fresh     bool // start a new agent even when a session is stored
+	Focus     bool
+}
+
+// ReopenAction is what a reopen did.
+type ReopenAction string
+
+const (
+	ReopenResumed ReopenAction = "resumed" // ran the adapter's resume command
+	ReopenStarted ReopenAction = "started" // ran the adapter's start command
+	ReopenFocused ReopenAction = "focused" // the agent was running; only focused
+)
+
+// ReopenResult is the reopened task and any warnings for the user.
+type ReopenResult struct {
+	Task     Task
+	Action   ReopenAction
+	Warnings []string
+}
+
+// Reopen brings back a task whose tab is closed, in a new tab, or whose
+// agent has stopped, in its root pane: resumed when its session is known
+// and not Fresh, else started anew. A task whose agent runs is only
+// focused. Setup commands are not run again.
+func (m *Manager) Reopen(ctx context.Context, o ReopenOpts) (ReopenResult, error) {
+	res, err := m.reopen(ctx, o)
+	if err == nil && res.Action != ReopenFocused {
+		m.refreshSidebar(ctx, o.Workspace)
+	}
+	return res, err
+}
+
+func (m *Manager) reopen(ctx context.Context, o ReopenOpts) (ReopenResult, error) {
+	unlock, err := m.Store.Lock()
+	if err != nil {
+		return ReopenResult{}, err
+	}
+	defer func() { _ = unlock() }()
+	if err := ctx.Err(); err != nil {
+		return ReopenResult{}, err
+	}
+
+	st, err := m.Store.Load()
+	if err != nil {
+		return ReopenResult{}, err
+	}
+	found := st.Find(o.Workspace, o.Task)
+	if found == nil {
+		return ReopenResult{}, fmt.Errorf("%w: %s/%s", ErrTaskNotFound, o.Workspace, o.Task)
+	}
+	t := *found
+	name := t.Workspace + "/" + t.Name
+	w, err := m.Workspaces.Get(t.Workspace)
+	if err != nil {
+		return ReopenResult{}, fmt.Errorf("task %s: %w", name, err)
+	}
+	if t.Isolated {
+		for _, d := range t.Dirs {
+			if _, err := os.Stat(d); err != nil {
+				return ReopenResult{}, fmt.Errorf("task %s: %s: %w", name, d, ErrWorktreeGone)
+			}
+		}
+	}
+
+	live, err := m.liveStatuses(ctx, []Task{t})
+	if err != nil {
+		return ReopenResult{}, err
+	}
+	switch live[0].Status {
+	case StatusClosed:
+	case StatusStopped:
+		panes, err := m.Herdr.ListPanes(ctx)
+		if err != nil {
+			return ReopenResult{}, err
+		}
+		if !slices.ContainsFunc(panes, func(p herdr.Pane) bool { return p.ID == t.Herdr.PaneID }) {
+			return ReopenResult{}, fmt.Errorf("task %s: %w", name, ErrRootPaneGone)
+		}
+	default:
+		res := ReopenResult{Task: t, Action: ReopenFocused}
+		if o.Focus {
+			if err := m.focus(ctx, t.Herdr); err != nil {
+				return ReopenResult{}, err
+			}
+		}
+		return res, nil
+	}
+
+	launch, action, err := m.reopenLaunch(t, w, o.Fresh)
+	if err != nil {
+		return ReopenResult{}, fmt.Errorf("task %s: %w", name, err)
+	}
+	if err := writeLaunchFiles(launch.Files); err != nil {
+		return ReopenResult{}, err
+	}
+	env := append([]string{"MULTIROOT_TASK_ID=" + t.ID}, envList(w.Env)...)
+	env = append(env, launch.Env...)
+
+	if live[0].Status == StatusStopped {
+		// The pane's shell may be elsewhere, and after a herdr restart it no
+		// longer has the tab's env.
+		cmd := adapter.ShellJoin([]string{"cd", t.Dirs[0]}) + " && " +
+			adapter.ShellJoin(append(append([]string{"env"}, env...), launch.Argv...))
+		if err := m.Herdr.RunInPane(ctx, t.Herdr.PaneID, cmd); err != nil {
+			return ReopenResult{}, err
+		}
+	} else {
+		if t, err = m.reopenInNewTab(ctx, t, w, env, launch.Argv); err != nil {
+			return ReopenResult{}, err
+		}
+	}
+
+	res := ReopenResult{Task: t, Action: action, Warnings: launch.Warnings}
+	if o.Focus {
+		if err := m.focus(ctx, t.Herdr); err != nil {
+			res.Warnings = append(res.Warnings, fmt.Sprintf("task reopened, but its tab could not be focused: %v", err))
+		}
+	}
+	return res, nil
+}
+
+func (m *Manager) reopenLaunch(t Task, w workspace.Workspace, fresh bool) (adapter.Launch, ReopenAction, error) {
+	a, err := m.adapter(t.Agent)
+	if err != nil {
+		return adapter.Launch{}, "", err
+	}
+	notes, err := notesPath(w)
+	if err != nil {
+		return adapter.Launch{}, "", err
+	}
+	var notesText []byte
+	if notes != "" {
+		if notesText, err = os.ReadFile(notes); err != nil {
+			return adapter.Launch{}, "", fmt.Errorf("notes file: %w", err)
+		}
+	}
+	spec := adapter.Spec{TaskID: t.ID, Dirs: t.Dirs, Notes: notes, NotesText: string(notesText), Self: m.Self, StateDir: m.Store.Dir()}
+	if t.AgentSessionID != "" && !fresh {
+		if launch, ok := a.Resume(t.AgentSessionID, spec); ok {
+			return launch, ReopenResumed, nil
+		}
+	}
+	launch, err := a.Start(spec)
+	return launch, ReopenStarted, err
+}
+
+// reopenInNewTab runs the agent in a new tab and stores its ids. The tab is
+// closed again when that fails, so the task stays as it was and reopen can
+// run again.
+func (m *Manager) reopenInNewTab(ctx context.Context, t Task, w workspace.Workspace, env, argv []string) (Task, error) {
+	wsID, err := m.ensureWorkspace(ctx, w, false)
+	if err != nil {
+		return Task{}, err
+	}
+	tab, err := m.Herdr.CreateTab(ctx, wsID, herdr.CreateOpts{Cwd: t.Dirs[0], Label: t.Name, Env: env})
+	if err != nil {
+		return Task{}, err
+	}
+	if err := m.Herdr.RunInPane(ctx, tab.RootPane.ID, adapter.ShellJoin(argv)); err != nil {
+		return Task{}, m.closeAfter(ctx, tab.Tab.ID, err)
+	}
+	t.Herdr = HerdrRef{WorkspaceID: wsID, TabID: tab.Tab.ID, PaneID: tab.RootPane.ID}
+	t.UpdatedAt = m.now()
+	err = m.Store.Update(func(st *State) error {
+		stored := st.FindID(t.ID)
+		if stored == nil {
+			return fmt.Errorf("task %s/%s is gone", t.Workspace, t.Name)
+		}
+		stored.Herdr, stored.UpdatedAt = t.Herdr, t.UpdatedAt
+		t = *stored
+		return nil
+	})
+	if err != nil {
+		return Task{}, m.closeAfter(ctx, tab.Tab.ID, err)
+	}
+	return t, nil
+}
+
+func (m *Manager) focus(ctx context.Context, h HerdrRef) error {
+	if err := m.Herdr.FocusWorkspace(ctx, h.WorkspaceID); err != nil {
+		return err
+	}
+	return m.Herdr.FocusTab(ctx, h.TabID)
+}
