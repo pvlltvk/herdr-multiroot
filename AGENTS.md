@@ -10,7 +10,7 @@ behaviour, and keep both files in step with what ships.
 ## Layout
 
 - `cmd/multiroot` — the CLI (cobra); with no arguments it runs the popup UI.
-- `internal/task` — the task manager: start, finish, open, status, overview,
+- `internal/task` — the task manager: start, reopen, finish, open, status, overview,
   workspace edit/remove, sidebar tokens. Holds the ordering and undo rules.
 - `internal/ui` — Bubble Tea v2 popup: the tree, details, forms.
 - `internal/herdr` — client for the herdr CLI (JSON over `herdr …`).

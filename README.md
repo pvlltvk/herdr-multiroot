@@ -7,15 +7,17 @@ primary repo with the other repos added to its context. herdr tracks every
 agent's status and lets you switch between them; herdr-multiroot adds the groups of repos
 and the task lifecycle.
 
-Status: early. Resume after a herdr restart and the Codex adapter are not
-there yet.
+Status: early.
 
 ## Requirements
 
-- herdr 0.9.1 or newer
+- herdr 0.9.1 or newer; 0.9.2 or newer for agents to come back by themselves
+  after a herdr restart
 - git 2.20 or newer
 - Go 1.27 to build (the toolchain directive fetches go1.27.3 automatically)
-- [Claude Code](https://claude.com/claude-code) (`claude`) on `PATH`
+- [Claude Code](https://claude.com/claude-code) (`claude`) or the
+  [Codex CLI](https://github.com/openai/codex) (`codex`) on `PATH`; Codex tasks
+  resume only on Codex 0.167.x, the release multiroot was tested with
 - One herdr session: multiroot keeps one state for all of them, so with several
   named sessions (`herdr --session`) its tasks can be matched to the wrong
   workspace or tab
@@ -64,12 +66,14 @@ branch, directories and the last lines of its agent's screen. Keys:
 
 | Key | |
 |-----|-|
-| `Enter` | open the workspace in herdr, or go to the task's tab |
+| `Enter` | open the workspace in herdr, or go to the task's tab; a task whose tab is closed or whose agent has stopped is reopened, in its conversation when it is known |
+| `R` | reopen the task with a fresh agent |
 | `s` | start a task in the workspace |
 | `n` / `i` | new workspace / import a `.code-workspace` file |
 | `e` | edit the workspace: repos, default agent, isolation; the name only while it has no tasks |
 | `d` | delete the workspace (after y/N; not while it has tasks; its repos are not touched) |
 | `F` | finish the task (after y/N; when it refuses, offers to force it after a backup) |
+| `↑`/`↓`, `j`/`k` | move |
 | `?` | all keys; `q` or `Esc` closes the popup, agents keep running |
 
 Define a workspace (the first repo is primary: the agent starts there) with `n`:
@@ -91,7 +95,9 @@ whether to isolate it), or from any shell:
 multiroot start shop fix-auth       # opens tab "fix-auth" in herdr workspace "shop"
 multiroot start shop fix-auth --isolate              # in its own worktrees
 multiroot start shop fix-auth --isolate --base main  # worktrees start from main, not HEAD
+multiroot start shop add-cache --agent codex         # Codex instead of the workspace default
 multiroot ls                        # tasks with their live status
+multiroot reopen shop fix-auth      # brings a closed or stopped task back; --fresh for a new agent
 multiroot finish shop fix-auth      # closes the tab; --force if the agent is busy
 ```
 
@@ -105,10 +111,11 @@ gets a git worktree per repo instead, all on branch `multiroot/<workspace>/<task
 under `$XDG_DATA_HOME/herdr/plugins/multiroot/worktrees/`. Each repo's `copy` files
 are copied in and its `setup` commands run in the task's tab before the agent
 starts; if setup fails, the agent does not start and the tab shows why. Claude
-asks once per new worktree whether to trust it.
+asks once per new worktree whether to trust it, and Codex once per directory
+it has not trusted yet (a task shows `blocked` until you answer in its tab).
 
 Closing a task's tab only stops its agent; the task and its worktrees stay, and
-the tree shows it as `closed`. Finish it with `F` in the popup or
+the tree shows it as `closed` (see "Resume and reopen"). Finish it with `F` in the popup or
 `multiroot finish`. Finishing an isolated task removes its worktrees. A branch with
 commits is kept (finish says so); a branch with nothing new is deleted. Finish
 refuses while a worktree has uncommitted work: changed or new files (copied
@@ -119,6 +126,40 @@ a commit under `refs/multiroot-backup/<workspace>/<task>/<time>` in the repo
 (`git for-each-ref refs/multiroot-backup` lists them; `git branch <name> <ref>`
 gets one back). It never deletes a branch with commits.
 
+### Resume and reopen
+
+Each agent multiroot starts runs a session hook that tells multiroot which
+conversation it is in, again after `/clear` or a resume. With herdr 0.9.2 or
+newer, multiroot also registers the task's resume command with herdr, so after
+a herdr restart each task comes back by itself in its own tab, in the same
+conversation, with all its repos and the workspace env.
+
+A task whose tab was closed shows as `closed`; one whose agent exited (or that
+herdr could not relaunch) shows as `stopped`. `Enter` in the popup or
+`multiroot reopen <workspace> <task>` brings it back: in a new tab for a closed
+task, in its own pane for a stopped one, resuming the conversation when its
+session is known and starting a new agent otherwise. A task whose agent runs is
+only focused. `R` or `--fresh` always starts a new agent. Setup commands are not
+run again. Reopen refuses a task whose workspace file is gone, and an isolated
+task whose worktree directory is gone (finish it instead).
+
+Limits:
+
+- The hook lives in multiroot's own files (`claude --settings
+  <state>/claude-hooks.json` for Claude, `-c hooks=…` for Codex); nothing is
+  written to `~/.claude` or `~/.codex`. It never stops the agent: it prints
+  nothing, always succeeds, and logs problems to `hook.log` in multiroot's state
+  directory (`$XDG_STATE_HOME/herdr/plugins/multiroot`).
+- Codex is given its hook only on a tested release (0.167.x). On another one the
+  task starts with a warning, and reopening it starts a new agent.
+- A resumed Codex keeps the workspace notes it started with; notes edited later
+  reach it only with a fresh agent.
+- herdr accepts a resume command of at most 64 words and 8 KiB, without
+  apostrophes. A task whose command would not fit (many repos, long env values)
+  is not relaunched after a restart; `Enter` still reopens it.
+- herdr 0.9.1 cannot relaunch agents: tasks show `stopped` after a restart until
+  you reopen them.
+
 ### Workspace file
 
 Workspaces live in `$XDG_CONFIG_HOME/herdr/plugins/config/multiroot/workspaces/<name>.toml`
@@ -126,9 +167,9 @@ Workspaces live in `$XDG_CONFIG_HOME/herdr/plugins/config/multiroot/workspaces/<
 
 ```toml
 name = "shop"
-default_agent = "claude"
+default_agent = "claude"        # or "codex"
 isolate = false                 # default for new tasks: own worktrees or not
-notes = "~/notes/shop.md"       # passed to the agent as extra system prompt
+notes = "~/notes/shop.md"       # passed to the agent as extra instructions (Codex: after your own developer_instructions)
 env = { FOO = "bar" }           # set in every task's tab
 
 [[repos]]
@@ -180,15 +221,17 @@ workspaces then show the first repo's branch twice).
 herdr updates its own `branch` and `git_status` by itself. herdr-multiroot has no
 background process; it refreshes its fields when herdr starts, when an agent's
 status changes (an agent that edits, commits or switches branches is covered),
-when a workspace gets focus, and after `open`, `start` and `finish`. A change you
+when a workspace gets focus, and after `open`, `start`, `reopen` and `finish`. A change you
 make by hand in a shell shows at the next of these, or right away with
 `multiroot plugin sidebar`.
 
 ### herdr integrations
 
-herdr detects Claude Code from the screen. Its optional integration
-(`herdr integration install claude`) makes status detection more reliable;
-herdr-multiroot does not install it.
+herdr detects Claude Code and Codex from the screen. Its optional integrations
+(`herdr integration install claude|codex`) make status detection more reliable;
+herdr-multiroot does not install them. They also register a resume command;
+multiroot registers its own about a second later, which wins, so a restored
+task keeps its repos and env.
 
 ## Develop
 

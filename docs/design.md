@@ -83,7 +83,7 @@ Stored in `state.json`. A task outlives its tab: closing the tab or restarting h
 - `workspace`, `task` (slug, unique within the workspace), `agent` (adapter name).
 - `isolated` (bool), `branch` = `multiroot/<workspace>/<task>` (if isolated), `base` — base ref per repo.
 - `dirs` — the primary dir and extra dirs the agent was launched with (repos or worktrees).
-- `agent_session_id` — last session id reported by the agent's hook (Claude), used for resume.
+- `agent_session_id` — last session id reported by the agent's session hook (Claude, Codex), used for resume.
 - `herdr` — `{workspace_id, tab_id, pane_id}` of the open tab, empty when closed.
 - `created_at`, `updated_at`.
 
@@ -102,7 +102,7 @@ Form: task name (required, slug, unique within the workspace), adapter (default:
 5. **Launch:** `herdr pane run <pane_id> "<command>"` with the command built by the adapter (shell-quoted). The pane is the user's shell, so the user is back at a prompt when the agent exits. For an isolated task whose repos have `setup`, the command is `sh -c 'export PAGER=cat GIT_PAGER=cat; set -e; mr_run() { … }; mr_run "cd <wt1>"; mr_run "<setup1>"; …' && <agent>`, where `mr_run` prints a line as `+ <line>` and `eval`s it, so each setup line is parsed on its own (a `#` comment or a trailing `;` ends with its line; a line with newlines is passed escaped through `printf %b`, since the command is typed as one line): setup runs visibly, in POSIX sh whatever the user's shell is (PATH and env are inherited; aliases are not), without a pager (the pane is a terminal, so `git log` would otherwise wait for a key; the agent keeps the user's pager), and a failing line stops it before the agent starts. The task and its worktrees stay; the user fixes it in the pane.
 6. Save the task, then focus the tab (`herdr tab focus`) unless started from the CLI with `--no-focus`.
 
-New worktree paths trigger the agent's folder-trust prompt (Claude and Codex). herdr shows it as `blocked`; the user accepts it once per task. herdr-multiroot does not pre-trust paths in the MVP (for Codex, `-c 'projects."<path>".trust_level="trusted"'` was tried and does not skip the prompt).
+New worktree paths trigger the agent's folder-trust prompt (Claude and Codex). herdr shows it as `blocked`; the user accepts it once per task. Codex asks the same for any repo it has not trusted yet, shared checkouts included, and saves the answer in `~/.codex/config.toml` itself; after that, start and resume run without it. herdr-multiroot does not pre-trust paths in the MVP. (`-c 'projects."<path>".trust_level="trusted"'` was tried earlier and did not skip the prompt; in the 0.167.0 experiment the table form `-c 'projects={"<path>"={trust_level="trusted"}}'` did, but it is not used.)
 
 ## Resume after a herdr restart
 
@@ -115,9 +115,25 @@ herdr relaunches a pane's agent after a restart if a reporter registered a resum
 - Resume argv: first word a plain command on `PATH`, no apostrophes or control characters, ≤ 64 args, ≤ 8 KiB. Env is not restored, so the argv carries it: `env MULTIROOT_TASK_ID=<id> K=V … claude --resume <id> --add-dir …`.
 - When herdr's own Claude integration is installed, it reports only a session id (from a `SessionStart` hook, source `herdr:claude`) and herdr builds a plain resume command from it. A later herdr-multiroot registration wins (verified: herdr-multiroot's argv with `--add-dir` ran after a restart although the integration had reported first).
 
-**Claude Code:** herdr-multiroot launches Claude with an extra settings layer, `claude --settings <state>/claude-hooks.json …`, containing one `SessionStart` hook: `<abs path to multiroot> hook claude-session`. The hook runs inside the pane (it inherits `HERDR_PANE_ID`, `HERDR_SOCKET_PATH`, `MULTIROOT_TASK_ID`), reads `session_id` from the payload on stdin, and registers `env … claude --resume <session_id> --add-dir …` as above. This also covers `/clear` and other session switches, because `SessionStart` fires again. Hooks passed through `--settings` were verified to fire per launch without touching `~/.claude`. To land after herdr's integration (both hooks fire on `SessionStart`, order undefined), the multiroot hook reports in the background after a short delay (~1 s) — this ordering detail is not yet verified.
+**Session hook (both agents).** Each agent runs `<abs path to multiroot> hook <agent>-session` on `SessionStart`, inside the pane, so it inherits `HERDR_PANE_ID`, `HERDR_SOCKET_PATH` and `MULTIROOT_TASK_ID`. It fires when a session starts, on `/clear` and other session switches, and on resume, so the stored id and the registration follow the conversation.
 
-**Codex:** no resume in the MVP. Findings: the session id exists only after the first turn; a `SessionStart` hook passed inline with `-c hooks…` did not fire; `codex resume --last` in the task directory started a fresh session; `codex agents` is interactive only. If herdr's Codex integration is installed, herdr resumes Codex by itself (whether `--add-dir` survives that is unknown). A closed Codex task reopens as a fresh agent.
+- The foreground part reads the payload from stdin (at most 1 MiB), starts a detached worker (`hook worker`, its own session, stdin `/dev/null`, output appended to `<state>/hook.log`) and exits 0 without printing anything. The agent never waits on it, and a failure never reaches the agent: Codex shows "Hook failed" for a non-zero exit and turns plain stdout into model context.
+- The worker takes the ops lock first. `start` and `reopen` hold it until the task is saved, and Claude's hook can fire before that; waiting on the lock means the id is never dropped as an unknown task, and nothing deadlocks, since `start` never waits on the hook.
+- It stores `session_id` on the task, unless the task is unknown (finished meanwhile, or a start that failed), the agent or pane differ, the payload has no `transcript_path`, or its `cwd` is not the task's primary dir. The last two rule out Codex's background memories session, which fires the same hook with the task's env, `cwd` `~/.codex/memories` and `transcript_path: null` (verified on 0.167.0).
+- About 1 s later, on herdr ≥ 0.9.2 (`herdr --version`), it registers `env MULTIROOT_TASK_ID=<id> K=V … <adapter resume argv>` with `report-agent` as above, `--state idle`, `--agent-session-id <id>`. A command that breaks herdr's argv rules is logged and not registered; reopen still works. On herdr 0.9.1 it only stores the id.
+
+**Claude Code:** the hook comes from an extra settings layer, `claude --settings <state>/claude-hooks.json …`, with one `SessionStart` hook and no matcher. multiroot writes the file (mode 0600) at start, reopen and registration, and rewrites it when the binary path changes. Hooks passed through `--settings` were verified to fire per launch without touching `~/.claude`. Resume: `claude --settings … [--append-system-prompt-file <notes>] --resume <id> --add-dir …`. To land after herdr's own integration (both hooks fire on `SessionStart`, order undefined), the registration waits ~1 s; whether that holds in a real install with the integration is checked in the smoke (see "Open items").
+
+**Codex:** Codex takes hooks only from its config, and asks the user to review a hook it has not trusted. A `-c` override is config too, so herdr-multiroot passes the hook and its trust record in one `-c`, leaving `~/.codex` alone:
+
+```
+-c 'hooks={SessionStart=[{hooks=[{type="command",command="<multiroot> hook codex-session"}]}],state={"/<session-flags>/config.toml:session_start:0:0"={trusted_hash="sha256:<H>"}}}'
+```
+
+H is the sha256 of the compact JSON, keys sorted and no HTML escaping, of `{"event_name":"session_start","hooks":[{"async":false,"command":…,"timeout":600,"type":"command"}]}`, as Codex computes it (reproduced against the fixtures in Codex's `core/tests/suite/hooks.rs`). The key and hash are internals of Codex, so the hook is passed only when `codex --version` is 0.167.x, checked once per process; another version starts without it, with a warning, and reopens fresh.
+
+- Verified on 0.167.0 and 0.167.1 through multiroot: no review prompt, the stored id is the rollout's id, the hook adds nothing to the conversation, `/clear` stores the new id, a failing hook does not block the turn, and `~/.codex/config.toml` is unchanged (sha256 before and after). On 0.167.1 the hook fires at session start, before the first turn. Codex runs hooks with `$SHELL -lc`; a login shell that prints something on startup would reach the model as context.
+- Resume: `codex resume <id> -C <primary> --add-dir … -c <hook>`, without `developer_instructions`. Codex keeps the developer message of the session it resumes, so the notes persist; notes edited later reach only a fresh agent. Verified after a herdr restart: the conversation, the extra dirs and the notes came back in the task's pane.
 
 ## Opening a workspace
 
@@ -134,7 +150,14 @@ Finish works from the task's state (worktree paths, branch, bases), so a repo dr
 
 ## Reopening a task
 
-A task whose tab is gone shows as `closed`. A task whose tab exists but has no agent (the user quit it, or herdr restarted without a registered resume) shows as `stopped`. Reopen creates the tab if needed and runs the adapter's resume command if a session id is known (Claude: the last id the hook reported, stored in state), otherwise a fresh agent.
+A task whose tab is gone shows as `closed`. A task whose tab exists but has no agent (the user quit it, or herdr restarted without a registered resume) shows as `stopped`. `Manager.Reopen`, used by `multiroot reopen` and by `Enter`/`R` in the popup, runs under the ops lock and decides from the live status, not from what the popup showed:
+
+- Refusals, before anything changes: an unknown task; a workspace file that is gone (its env and notes are needed); an isolated task with a missing worktree dir (`finish it`); a stopped task whose root pane is gone while its tab exists (`close the tab or finish the task`). The notes file must exist, as at start.
+- The command: the adapter's resume command when a session id is stored and the adapter can resume (Codex only on a tested release), else its start command. `--fresh`/`R` always start, and keep the stored id until the new session's hook replaces it. Setup commands are not run again.
+- **closed:** open the herdr workspace if needed (as `open`, without focus), create a tab labelled with the task in its primary dir with `MULTIROOT_TASK_ID`, the workspace env and the adapter's env, run the command there, then save the new tab and pane ids. If the run or the save fails, the new tab is closed and the task stays as it was, so reopen can run again; a herdr workspace that had to be created stays, with its id saved (as `start`).
+- **stopped:** type `cd <primary> && env MULTIROOT_TASK_ID=<id> K=V … <argv>` into the root pane: its shell may be elsewhere, and after a herdr restart it no longer has the tab's env. Stored state does not change. Run from inside that pane, the command waits in the shell's input until `multiroot reopen` exits (verified by itest).
+- **an agent is running** (any other status): focus only.
+- Then focus the workspace and the tab, unless `--no-focus`. A focus failure after a relaunch is a warning.
 
 ## Reconciliation
 
@@ -187,18 +210,19 @@ infra (3 repos)                    · not open
 
 Workspaces are sorted by name (a workspace whose file is gone but that still has tasks shows as `! missing`), tasks most urgent first as in `multiroot ls`. A workspace row shows `· not open`, `○ open` (no tasks) or its most urgent task status. The row of the herdr workspace the popup was opened from (`HERDR_PLUGIN_CONTEXT_JSON` → `workspace_id`) is selected first. Statuses reload every 2 s (`Manager.Overview`); a failed reload keeps the rows and shows the error; the selection follows its row when rows move.
 
-Details of the selected row sit beside the tree when the popup is at least 100 columns wide, below it otherwise (the tree then takes the lines its rows need, up to half): for a workspace, its repos with path, branch, `*` for uncommitted changes or `missing` (`task.RepoStates`, read when the row is selected, not polled); for a task, agent, isolation, status, branch, dirs and the last lines of its root pane (`herdr pane read <pane> --lines 20`), read every second for the selected task only. A closed task shows `tab closed — F to finish`. Everything fits the popup: the tree and the forms scroll with `↑/↓ more` markers.
+Details of the selected row sit beside the tree when the popup is at least 100 columns wide, below it otherwise (the tree then takes the lines its rows need, up to half): for a workspace, its repos with path, branch, `*` for uncommitted changes or `missing` (`task.RepoStates`, read when the row is selected, not polled); for a task, agent, isolation, status, branch, dirs and the last lines of its root pane (`herdr pane read <pane> --lines 20`), read every second for the selected task only. A closed task shows `tab closed — Enter to reopen · R fresh · F to finish`, a stopped one `agent stopped — Enter to reopen · R fresh` above its pane preview. Everything fits the popup: the tree and the forms scroll with `↑/↓ more` markers.
 
 Keys:
 
-- `Enter` — workspace: open/focus it (`multiroot open`); task with a tab: focus it, after checking the tab is still the task's (`Manager.FocusTask`). Closes the popup. A closed task has nowhere to go (reopening is the next feature).
+- `Enter` — workspace: open/focus it (`multiroot open`); task: `Manager.Reopen` (see "Reopening a task"), which focuses a running task and brings back a closed or stopped one, so a row shown as running whose agent has exited meanwhile is reopened rather than focused on a bare shell. While it runs the popup shows `Reopening <task>…`; success closes the popup, warnings are shown until a key (which closes it), an error is shown and the popup stays.
+- `R` — task: reopen with a fresh agent (`Fresh`).
 - `s` — the start form with the row's workspace chosen and the cursor on the task name; Esc goes back to the tree; a started task closes the popup.
 - `n` — new workspace (form: name, repos with path completion, default agent with ctrl+g, isolate with ctrl+t); the first repo is pre-filled from the focused pane's git root. The start form also keeps its `+ New workspace…` / `+ Import .code-workspace…` entries.
 - `i` — import from `.code-workspace`: parse `folders[].path` (resolve relative to the file) and `folders[].name`; preview; save.
 - `e` — edit workspace in the same form, keeping what it does not show (`notes`, `env`, per-repo `name`, `copy`, `setup`). The name changes only while the workspace has no tasks; a rename moves the file, then the state entry, then relabels an open herdr workspace (`herdr workspace rename`), undoing the earlier steps when a later one fails so the stored id keeps matching (`Manager.UpdateWorkspace`).
 - `d` — delete workspace after `y/N`; refused while it has tasks, as `ws rm` (`Manager.RemoveWorkspace`, which `ws rm` uses too). An open herdr workspace stays open; its `$repos` token is cleared.
 - `F` — finish task after `y/N` (see "Finishing a task"). When finish refuses (agent busy, uncommitted work) the reasons are shown with `Force: back up uncommitted work and finish? y/N`; the notes (kept branches, backup refs) are shown until a key. A task finished from the popup opened in its own tab ends with `Press any key to close its tab and this popup.`; the key closes the tab (`herdr tab close`), and the popup with it; if the close fails, the error is shown and the next key tries again.
-- `?` — help; `q`/`Esc` — close the popup (agents keep running); `ctrl+c` closes it from any screen except while a start, finish, workspace save or delete is running; on the notes of a task finished from its own tab it closes that tab, as any key does.
+- `?` — help; `q`/`Esc` — close the popup (agents keep running); `ctrl+c` closes it from any screen except while a start, reopen, finish, workspace save or delete is running; on the notes of a task finished from its own tab it closes that tab, as any key does.
 
 Every herdr and git call of the tree, the details, the actions and saving a form runs in a `tea.Cmd` with a timeout. The workspace form's checks when a repo is added (local `git rev-parse`, 2 s) run in place. Not built: `/` filter.
 
@@ -276,28 +300,38 @@ Facts the implementation relies on (verified on herdr 0.9.5):
 Everything agent-specific is behind an interface; the core knows nothing about particular agents.
 
 ```go
+type Spec struct {
+    TaskID    string
+    Dirs      []string // primary first
+    Notes     string   // the notes file, "" without notes
+    NotesText string   // its content, for agents that take the text
+    Self      string   // the multiroot binary the session hook runs
+    StateDir  string   // where launch files go
+}
+
 type Launch struct {
-    Argv []string
-    Env  []string
+    Argv     []string
+    Env      []string
+    Files    map[string][]byte // written by the manager before the launch (Claude's hooks file)
+    Warnings []string          // shown to the user (Codex: untested release, no hook)
 }
 
 type Adapter interface {
     Name() string
-    // Command to start a new agent session. Adapters that support resume
-    // include their session hook here (Claude: --settings with a SessionStart hook).
-    Start(t Task, ws Workspace) (Launch, error)
-    // Command that resumes a session; ok=false if unsupported.
-    Resume(sessionID string, t Task, ws Workspace) (argv []string, ok bool)
+    // A new session, with the session hook when the adapter can resume.
+    Start(s Spec) (Launch, error)
+    // The session's resume command; ok=false if unsupported.
+    Resume(sessionID string, s Spec) (Launch, bool)
 }
 ```
 
 | | Claude Code | Codex CLI |
 | --- | --- | --- |
-| Start | `claude --settings <hooks.json> [--append-system-prompt-file <notes>] --add-dir <dir>…` | `codex [-c developer_instructions=<notes as TOML string>] --add-dir <dir>…` |
-| Extra repos | `--add-dir` (verified) | `--add-dir` (verified, codex-cli 0.166) |
+| Start | `claude --settings <hooks.json> [--append-system-prompt-file <notes>] --add-dir <dir>…` | `codex [-c developer_instructions=<notes as TOML string>] [-c <hook>] --add-dir <dir>…`, in the primary dir |
+| Extra repos | `--add-dir` (verified) | `--add-dir` (verified, codex-cli 0.166 and 0.167) |
 | Workspace notes | `--append-system-prompt-file <notes>` | `-c developer_instructions="…"` (verified with `codex debug prompt-input`: a separate developer message; the global `AGENTS.md` still loads). It replaces a `developer_instructions` the user set in `~/.codex/config.toml`; if one is set, herdr-multiroot prepends it to the notes |
-| Session id | from the `SessionStart` hook payload | not available (see "Resume") |
-| Resume | `claude --resume <id> --add-dir <dir>…` (verified after a herdr restart) | not in MVP |
+| Session id | from the `SessionStart` hook payload | from the `SessionStart` hook payload, on 0.167.x (see "Resume") |
+| Resume | `claude --settings … --resume <id> --add-dir <dir>…` (verified after a herdr restart) | `codex resume <id> -C <primary> --add-dir <dir>… -c <hook>` (verified after a herdr restart) |
 | Env | `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` so repo `CLAUDE.md` files of extra dirs load | — |
 
 Notes are passed at launch and never written into a repository.
@@ -314,9 +348,10 @@ The same binary is the CLI. Outside herdr it uses `herdr` from `PATH` (default s
 - `multiroot start <workspace> <task> [--isolate|--no-isolate] [--agent <name>] [--base <ref>] [--no-focus]`
 - `multiroot ls [--json]` — tasks with status; the table has an `ISOLATED` column, the JSON `isolated` and `branch`.
 - `multiroot finish <workspace> <task> [--force]`
+- `multiroot reopen <workspace> <task> [--fresh] [--no-focus]` — see "Reopening a task"; prints whether it resumed, started a new agent or only focused.
 - `multiroot plugin open-ui` — internal, used by the plugin action.
 - `multiroot plugin sidebar` — internal, used by the plugin's hooks: refreshes the sidebar tokens (see "Sidebar tokens").
-- `multiroot hook claude-session` — internal, Claude `SessionStart` hook: stores the session id and registers the resume command.
+- `multiroot hook claude-session`, `multiroot hook codex-session` — internal, the agents' `SessionStart` hooks; `multiroot hook worker` — internal, the detached worker that stores the session id and registers the resume command (see "Resume after a herdr restart").
 
 ## Project layout
 
@@ -340,9 +375,10 @@ The same binary is the CLI. Outside herdr it uses `herdr` from `PATH` (default s
 ## Open items (verify during implementation)
 
 - [ ] Claude: ordering of herdr-multiroot's `SessionStart` hook vs herdr's integration hook when both are installed (the delayed report is the planned mitigation).
-- [ ] Codex resume: needs a session id after the first turn. Candidates: Codex's own hooks (`features.hooks` + `hooks.json`, as herdr's integration uses — global config), or Codex's local session store.
 
 Resolved (2026-10-31): herdr 0.9.1 compatibility, the `plugin_action` key binding, Codex notes (`developer_instructions`), integration precedence, `[[build]]` fields — see the sections above.
+
+Resolved (2026-11-11): Codex resume, through a `SessionStart` hook passed with `-c` together with its own trust record (verified on 0.167.0 and 0.167.1, see "Resume after a herdr restart"); the hook and `start` share the ops lock without deadlock (the worker waits for it); herdr relaunches a task with multiroot's registered argv after a restart (itest for Claude and Codex with fake agents, and by hand with real Codex).
 
 ## Out of MVP scope
 

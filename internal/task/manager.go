@@ -33,7 +33,7 @@ type Manager struct {
 	Adapters   map[string]adapter.Adapter // nil means adapter.Builtin()
 	// WorktreeRoot holds isolated tasks' worktrees as <workspace>/<task>/<repo>.
 	WorktreeRoot string
-	// Sidebar makes Open, Start and Finish refresh herdr's sidebar tokens
+	// Sidebar makes Open, Start, Reopen and Finish refresh herdr's sidebar tokens
 	// for the workspace they changed.
 	Sidebar bool
 	// CallerTab, or else the tab of CallerPane, is the herdr tab the caller
