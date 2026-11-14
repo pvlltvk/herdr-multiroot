@@ -64,7 +64,7 @@ func runCmd(t *testing.T, cmd tea.Cmd) tea.Msg {
 	return cmd()
 }
 
-var fixAuthReopen = task.ReopenOpts{Workspace: "shop", Task: "fix-auth", Focus: true}
+var fixAuthReopen = task.ReopenOpts{Workspace: "shop", Task: "fix-auth"}
 
 func TestTreeReopenEnterReopensATaskOfAnyStatus(t *testing.T) {
 	for _, status := range []string{task.StatusClosed, task.StatusStopped, "idle", "working", "blocked", "done", "running"} {
@@ -121,7 +121,7 @@ func TestTreeReopenFreshKeyReopensWithFresh(t *testing.T) {
 	}
 	runCmd(t, cmd)
 
-	want := task.ReopenOpts{Workspace: "shop", Task: "fix-auth", Fresh: true, Focus: true}
+	want := task.ReopenOpts{Workspace: "shop", Task: "fix-auth", Fresh: true}
 	if got := r.list(); !slices.Equal(got, []task.ReopenOpts{want}) {
 		t.Errorf("reopens = %+v, want %+v", got, want)
 	}
@@ -164,32 +164,63 @@ func TestTreeReopenShowsANoticeWhileRunning(t *testing.T) {
 	}
 }
 
-func TestTreeReopenQuitsWhenDoneWithoutWarnings(t *testing.T) {
+func TestTreeReopenFocusesTheTaskThenQuits_WhenDoneWithoutWarnings(t *testing.T) {
+	for _, action := range []task.ReopenAction{task.ReopenResumed, task.ReopenStarted, task.ReopenFocused} {
+		t.Run(string(action), func(t *testing.T) {
+			r := &reopenRecorder{res: task.ReopenResult{Action: action}}
+			focus := &actionRecorder{}
+			m := reopenTree(t, r, focus, task.StatusClosed)
+
+			_, cmd := m.Update(press("enter"))
+			_, next := m.Update(runCmd(t, cmd))
+
+			if !drive(t, m, next) {
+				t.Fatal("did not quit after a reopen without warnings")
+			}
+			if got := focus.list(); !slices.Equal(got, []string{"focus shop/fix-auth"}) {
+				t.Errorf("focus calls = %q, want focus shop/fix-auth before the quit", got)
+			}
+			if len(focus.deadlines) != 1 || focus.deadlines[0] <= 0 || focus.deadlines[0] > actionTimeout {
+				t.Errorf("focus deadlines = %v, want one within %s", focus.deadlines, actionTimeout)
+			}
+		})
+	}
+}
+
+func TestTreeReopenQuits_WhenFocusFailsWithoutWarnings(t *testing.T) {
 	r := &reopenRecorder{res: task.ReopenResult{Action: task.ReopenResumed}}
-	m := reopenTree(t, r, &actionRecorder{}, task.StatusClosed)
+	focus := &actionRecorder{err: errors.New("tab is gone")}
+	m := reopenTree(t, r, focus, task.StatusClosed)
 
 	_, cmd := m.Update(press("enter"))
 	_, next := m.Update(runCmd(t, cmd))
 
-	if !isQuit(next) {
-		t.Error("did not quit after a reopen without warnings")
+	if !drive(t, m, next) {
+		t.Error("did not quit after the focus failed")
+	}
+	if got := focus.list(); !slices.Equal(got, []string{"focus shop/fix-auth"}) {
+		t.Errorf("focus calls = %q, want one", got)
 	}
 }
 
-func TestTreeReopenShowsWarningsUntilAKey(t *testing.T) {
+func TestTreeReopenShowsWarningsUntilAKeyThenFocusesAndQuits(t *testing.T) {
 	for name, key := range map[string]tea.KeyPressMsg{"any key": press("x"), "ctrl+c": ctrlC()} {
 		t.Run(name, func(t *testing.T) {
 			r := &reopenRecorder{res: task.ReopenResult{
 				Action:   task.ReopenStarted,
 				Warnings: []string{"no session stored; started a new conversation", "setup not run again"},
 			}}
-			m := reopenTree(t, r, &actionRecorder{}, task.StatusClosed)
+			focus := &actionRecorder{}
+			m := reopenTree(t, r, focus, task.StatusClosed)
 
 			_, cmd := m.Update(press("enter"))
 			_, next := m.Update(runCmd(t, cmd))
 
-			if isQuit(next) {
+			if drive(t, m, next) {
 				t.Fatal("quit before the warnings were read")
+			}
+			if got := focus.list(); len(got) != 0 {
+				t.Fatalf("focus calls = %q before the report was read, want none", got)
 			}
 			out := view(m)
 			for _, want := range []string{
@@ -203,23 +234,48 @@ func TestTreeReopenShowsWarningsUntilAKey(t *testing.T) {
 				}
 			}
 
-			_, quit := m.Update(key)
-			if !isQuit(quit) {
+			_, dismiss := m.Update(key)
+			if !drive(t, m, dismiss) {
 				t.Error("the key did not close the popup")
+			}
+			if got := focus.list(); !slices.Equal(got, []string{"focus shop/fix-auth"}) {
+				t.Errorf("focus calls = %q, want focus shop/fix-auth after the report", got)
 			}
 		})
 	}
 }
 
+func TestTreeReopenQuits_WhenFocusFailsAfterTheReport(t *testing.T) {
+	r := &reopenRecorder{res: task.ReopenResult{Action: task.ReopenStarted, Warnings: []string{"setup not run again"}}}
+	focus := &actionRecorder{err: errors.New("tab is gone")}
+	m := reopenTree(t, r, focus, task.StatusClosed)
+	_, cmd := m.Update(press("enter"))
+	_, next := m.Update(runCmd(t, cmd))
+	drive(t, m, next)
+
+	_, dismiss := m.Update(press("x"))
+
+	if !drive(t, m, dismiss) {
+		t.Error("did not quit after the focus failed")
+	}
+	if got := focus.list(); !slices.Equal(got, []string{"focus shop/fix-auth"}) {
+		t.Errorf("focus calls = %q, want one", got)
+	}
+}
+
 func TestTreeReopenShowsAFailureReloadsAndStays(t *testing.T) {
 	r := &reopenRecorder{err: errors.New("task shop/fix-auth: the task's worktree is gone; finish the task")}
-	m := reopenTree(t, r, &actionRecorder{}, task.StatusClosed)
+	focus := &actionRecorder{}
+	m := reopenTree(t, r, focus, task.StatusClosed)
 
 	_, cmd := m.Update(press("enter"))
 	_, next := m.Update(runCmd(t, cmd))
 
 	if isQuit(next) {
 		t.Fatal("quit after a failed reopen")
+	}
+	if got := focus.list(); len(got) != 0 {
+		t.Errorf("focus calls = %q after a failed reopen, want none", got)
 	}
 	if !strings.Contains(view(m), "! "+r.err.Error()) {
 		t.Errorf("failure not shown:\n%s", view(m))

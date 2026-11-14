@@ -164,7 +164,7 @@ func TestStartFormReturnsWithSavedWorkspaceSelected(t *testing.T) {
 
 	m.name = "t1"
 	runStart(t, m.submit())
-	want := task.StartOpts{Workspace: "api", Task: "t1", Isolate: new(bool), Focus: true}
+	want := task.StartOpts{Workspace: "api", Task: "t1", Isolate: new(bool)}
 	if r.count() != 1 || !sameOpts(r.calls[0], want) {
 		t.Fatalf("start calls = %+v, want [%+v]", r.calls, want)
 	}
@@ -231,25 +231,34 @@ func TestStartFormEscCancels(t *testing.T) {
 
 func TestStartFormSubmitStartsWithFormValues(t *testing.T) {
 	r := &startRecorder{res: task.StartResult{Task: task.Task{Name: "t1"}}}
-	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
+	focus := &actionRecorder{}
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start, FocusTask: focus.focus})
 	m.ws, m.name, m.agent = "shop", "t1", ""
 	cmd := m.submit()
 	if !strings.Contains(view(m), "t1") {
 		t.Errorf("starting view should name the task: %q", view(m))
 	}
 	msg := runStart(t, cmd)
-	want := task.StartOpts{Workspace: "shop", Task: "t1", Agent: "", Isolate: new(bool), Focus: true}
+	want := task.StartOpts{Workspace: "shop", Task: "t1", Agent: "", Isolate: new(bool)}
 	if r.count() != 1 || !sameOpts(r.calls[0], want) {
 		t.Fatalf("start calls = %+v, want [%+v]", r.calls, want)
 	}
-	if _, cmd := m.Update(msg); !isQuit(cmd) {
+	if len(focus.list()) != 0 {
+		t.Fatalf("focus calls = %q before the start finished, want none", focus.list())
+	}
+	_, cmd = m.Update(msg)
+	if !drive(t, m, cmd) {
 		t.Error("a successful start without warnings should close the popup")
+	}
+	if got := focus.list(); len(got) != 1 || got[0] != "focus shop/t1" {
+		t.Errorf("focus calls = %q, want focus shop/t1 before the quit", got)
 	}
 }
 
 func TestStartFormErrorStaysUntilKey(t *testing.T) {
 	r := &startRecorder{err: errors.New("task \"t1\" already exists")}
-	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
+	focus := &actionRecorder{}
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start, FocusTask: focus.focus})
 	m.ws, m.name = "shop", "t1"
 	msg := runStart(t, m.submit())
 	if _, cmd := m.Update(msg); isQuit(cmd) {
@@ -258,24 +267,37 @@ func TestStartFormErrorStaysUntilKey(t *testing.T) {
 	if v := view(m); !strings.Contains(v, "already exists") {
 		t.Errorf("view %q should show the error", v)
 	}
-	if _, cmd := m.Update(press("x")); !isQuit(cmd) {
+	_, cmd := m.Update(press("x"))
+	if !drive(t, m, cmd) {
 		t.Error("a key should close the error view")
+	}
+	if got := focus.list(); len(got) != 0 {
+		t.Errorf("focus calls = %q after a failed start, want none", got)
 	}
 }
 
 func TestStartFormWarningsStayUntilKey(t *testing.T) {
 	r := &startRecorder{res: task.StartResult{Warnings: []string{"checkouts are shared with other task(s) t0"}}}
-	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
+	focus := &actionRecorder{}
+	m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start, FocusTask: focus.focus})
 	m.ws, m.name = "shop", "t1"
 	msg := runStart(t, m.submit())
-	if _, cmd := m.Update(msg); isQuit(cmd) {
+	_, cmd := m.Update(msg)
+	if drive(t, m, cmd) {
 		t.Fatal("warnings must stay on screen")
 	}
 	if v := view(m); !strings.Contains(v, "shared") {
 		t.Errorf("view %q should show the warning", v)
 	}
-	if _, cmd := m.Update(press("x")); !isQuit(cmd) {
+	if got := focus.list(); len(got) != 0 {
+		t.Fatalf("focus calls = %q before the warnings were read, want none", got)
+	}
+	_, cmd = m.Update(press("x"))
+	if !drive(t, m, cmd) {
 		t.Error("a key should close the warning view")
+	}
+	if got := focus.list(); len(got) != 1 || got[0] != "focus shop/t1" {
+		t.Errorf("focus calls = %q, want focus shop/t1 after the warnings", got)
 	}
 }
 

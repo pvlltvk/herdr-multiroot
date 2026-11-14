@@ -91,7 +91,7 @@ type actionDoneMsg struct {
 type ownTabClosedMsg struct{ err error }
 
 type reopenDoneMsg struct {
-	name string
+	task task.Status
 	res  task.ReopenResult
 	err  error
 }
@@ -140,15 +140,16 @@ type treeModel struct {
 	busy    bool   // an action is running
 	notice  string // the outcome of the last action, until the next key
 
-	screen      subForm // a form shown in place of the tree
-	selectAfter *rowKey // a saved row to select once a load has it
-	prompt      *prompt
-	finishing   bool   // a finish is running; it is not cut short
-	removing    bool   // a delete is running; it is not cut short
-	reopening   bool   // a reopen is running; it is not cut short
-	report      string // a finish's or reopen's outcome, shown until a key
-	quitOnKey   bool   // the key that dismisses the report also closes the popup
-	ownTab      string // the finished task's tab the popup belongs to, closed after the report
+	screen       subForm // a form shown in place of the tree
+	selectAfter  *rowKey // a saved row to select once a load has it
+	prompt       *prompt
+	finishing    bool        // a finish is running; it is not cut short
+	removing     bool        // a delete is running; it is not cut short
+	reopening    bool        // a reopen is running; it is not cut short
+	report       string      // a finish's or reopen's outcome, shown until a key
+	quitOnKey    bool        // the key that dismisses the report also closes the popup
+	reopenedTask task.Status // focused when the report of its reopen closes
+	ownTab       string      // the finished task's tab the popup belongs to, closed after the report
 }
 
 // startScreen runs the start form as one of the tree's screens.
@@ -347,6 +348,7 @@ func (m *treeModel) start() tea.Cmd {
 		Dir:             m.opts.Dir,
 		Home:            m.opts.Home,
 		Workspace:       v.Workspace.Name,
+		FocusTask:       m.opts.FocusTask,
 	})})
 }
 
@@ -432,6 +434,8 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 		switch {
 		case m.finishing || m.removing || m.reopening:
 			return nil
+		case m.report != "" && m.quitOnKey:
+			// The reopen report: ctrl+c closes it, as any key does.
 		case m.ownTab == "":
 			return tea.Quit
 		case m.report == "":
@@ -443,7 +447,7 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 	if m.report != "" {
 		m.report = ""
 		if m.quitOnKey {
-			return tea.Quit
+			return focusThenQuit(m.opts.FocusTask, m.reopenedTask)
 		}
 		if m.ownTab != "" {
 			return m.closeOwnTab()
@@ -636,12 +640,12 @@ func (m *treeModel) reopen(ts task.Status, fresh bool) tea.Cmd {
 	m.busy, m.reopening = true, true
 	m.setNotice("Reopening " + ts.Name + "…")
 	reopen := m.opts.Reopen
-	o := task.ReopenOpts{Workspace: ts.Workspace, Task: ts.Name, Fresh: fresh, Focus: true}
+	o := task.ReopenOpts{Workspace: ts.Workspace, Task: ts.Name, Fresh: fresh}
 	return func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
 		defer cancel()
 		res, err := reopen(ctx, o)
-		return reopenDoneMsg{name: ts.Name, res: res, err: err}
+		return reopenDoneMsg{task: ts, res: res, err: err}
 	}
 }
 
@@ -654,16 +658,32 @@ func (m *treeModel) reopened(msg reopenDoneMsg) tea.Cmd {
 		return m.reload()
 	}
 	if len(msg.res.Warnings) == 0 {
-		return tea.Quit
+		return focusThenQuit(m.opts.FocusTask, msg.task)
 	}
 	m.setNotice("")
-	m.report = "Reopened " + msg.name + "."
+	m.report = "Reopened " + msg.task.Name + "."
 	for _, w := range msg.res.Warnings {
 		m.report += "\nwarning: " + w
 	}
 	m.report += "\n\nPress any key to close."
-	m.quitOnKey = true
+	m.quitOnKey, m.reopenedTask = true, msg.task
 	return nil
+}
+
+// focusThenQuit goes to the task's tab as the popup closes. herdr hides a
+// popup when another tab gets focus and then refuses to open a new one, so
+// the popup focuses only once nothing is left to read. A failed focus leaves
+// the user where they were.
+func focusThenQuit(focus func(ctx context.Context, workspace, task string) error, ts task.Status) tea.Cmd {
+	if focus == nil {
+		return tea.Quit
+	}
+	return tea.Sequence(func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
+		defer cancel()
+		_ = focus(ctx, ts.Workspace, ts.Name)
+		return nil
+	}, tea.Quit)
 }
 
 func (m *treeModel) move(by int) tea.Cmd {

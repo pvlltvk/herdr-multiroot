@@ -38,6 +38,7 @@ type StartFormOptions struct {
 	Dir             string     // the focused pane's directory
 	Home            string
 	Workspace       string // selected first
+	FocusTask       func(ctx context.Context, workspace, task string) error
 }
 
 // Select values for the create entries; workspace names are slugs, so they
@@ -63,6 +64,9 @@ const (
 	phaseStarting
 	phaseDone
 )
+
+// startFocusedMsg reports focusing the started task's tab.
+type startFocusedMsg struct{ err error }
 
 type startedMsg struct {
 	res task.StartResult
@@ -92,7 +96,8 @@ type startForm struct {
 	// when the user moves on.
 	movingBack bool
 
-	message string
+	message      string
+	focusOnClose bool // the key that closes the report focuses the task first
 }
 
 func newStartForm(o StartFormOptions) *startForm {
@@ -202,9 +207,16 @@ func (m *startForm) closeSub(ws string, saved bool) tea.Cmd {
 }
 
 func (m *startForm) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if msg, ok := msg.(startFocusedMsg); ok {
+		return m.focused(msg)
+	}
 	switch m.phase {
 	case phaseDone:
 		if _, ok := msg.(tea.KeyPressMsg); ok {
+			if m.focusOnClose {
+				m.focusOnClose = false
+				return m, m.focusTask()
+			}
 			return m, tea.Quit
 		}
 	case phaseSub:
@@ -299,7 +311,7 @@ func screenBusy(s subForm) bool {
 func (m *startForm) submit() tea.Cmd {
 	m.phase = phaseStarting
 	isolate := m.isolate
-	opts := task.StartOpts{Workspace: m.ws, Task: m.name, Agent: m.agent, Isolate: &isolate, Focus: true}
+	opts := task.StartOpts{Workspace: m.ws, Task: m.name, Agent: m.agent, Isolate: &isolate}
 	start, timeout := m.opts.Start, m.opts.Timeout
 	if isolate {
 		timeout = m.opts.IsolatedTimeout
@@ -325,11 +337,14 @@ func (m *startForm) submit() tea.Cmd {
 	return tea.Batch(m.spinner.Tick, run)
 }
 
+// finish reports a start. The task's tab gets focus only as the popup
+// closes: herdr hides a popup when another tab is focused.
 func (m *startForm) finish(msg startedMsg) (tea.Model, tea.Cmd) {
 	if msg.err == nil && len(msg.res.Warnings) == 0 {
-		return m, tea.Quit
+		return m, m.focusTask()
 	}
 	m.phase = phaseDone
+	m.focusOnClose = msg.err == nil
 	var b strings.Builder
 	if msg.err != nil {
 		fmt.Fprintf(&b, "Could not start %s: %v\n", m.name, msg.err)
@@ -341,6 +356,29 @@ func (m *startForm) finish(msg startedMsg) (tea.Model, tea.Cmd) {
 	}
 	b.WriteString("\nPress any key to close.")
 	m.message = b.String()
+	return m, nil
+}
+
+func (m *startForm) focusTask() tea.Cmd {
+	focus, ws, name := m.opts.FocusTask, m.ws, m.name
+	if focus == nil {
+		return tea.Quit
+	}
+	return func() tea.Msg {
+		ctx, cancel := context.WithTimeout(context.Background(), actionTimeout)
+		defer cancel()
+		return startFocusedMsg{err: focus(ctx, ws, name)}
+	}
+}
+
+// focused closes the popup, unless the focus failed before the user had
+// read anything: the task then started without them seeing where.
+func (m *startForm) focused(msg startFocusedMsg) (tea.Model, tea.Cmd) {
+	if msg.err == nil || m.phase == phaseDone {
+		return m, tea.Quit
+	}
+	m.phase = phaseDone
+	m.message = fmt.Sprintf("Started %s in %s, but its tab could not be focused: %v\n\nPress any key to close.", m.name, m.ws, msg.err)
 	return m, nil
 }
 
