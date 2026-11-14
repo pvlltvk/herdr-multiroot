@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,6 +44,8 @@ func newReopenEnv(t *testing.T, status string) *reopenEnv {
 	h["tab list"] = replyWith(herdrFixture(t, "tab-list.json"))
 	h["agent list"] = replyWith(herdrFixture(t, "agent-list-empty.json"))
 	h["pane list"] = replyWith(herdrFixture(t, "pane-list.json"))
+	h["--version"] = replyWith([]byte("herdr 0.9.5\n"))
+	h["pane report-agent"] = replyWith(nil)
 	switch status {
 	case StatusClosed:
 		h["tab list"] = replyWith([]byte(reopenHomeTabOnly))
@@ -133,10 +136,26 @@ func assertLastCalls(t *testing.T, f *fakeHerdr, want ...[]string) {
 	}
 }
 
-func stoppedCommand(dir, id string, env, argv []string) string {
-	envArgv := append([]string{"env", "MULTIROOT_TASK_ID=" + id}, env...)
-	envArgv = append(envArgv, argv...)
-	return adapter.ShellJoin([]string{"cd", dir}) + " && " + adapter.ShellJoin(envArgv)
+func relaunchCommand(id string, fresh bool) string {
+	argv := []string{"/opt/multiroot", "hook", "relaunch"}
+	if fresh {
+		argv = append(argv, "--fresh")
+	}
+	return adapter.ShellJoin(append(argv, id))
+}
+
+func stoppedCommand(dir, id string, fresh bool) string {
+	return adapter.ShellJoin([]string{"cd", dir}) + " && " + relaunchCommand(id, fresh)
+}
+
+func paneRunCalls(f *fakeHerdr) [][]string {
+	var runs [][]string
+	for _, c := range f.calls {
+		if len(c) >= 2 && c[0] == "pane" && c[1] == "run" {
+			runs = append(runs, c)
+		}
+	}
+	return runs
 }
 
 func TestReopen_ChangesNothing_WhenContextDoneAfterLock(t *testing.T) {
@@ -221,7 +240,7 @@ func TestReopen_ReopensIsolatedTask_WhenWorktreesExist(t *testing.T) {
 	if res.Task.Herdr != newTabRef {
 		t.Fatalf("Herdr = %+v, want %+v", res.Task.Herdr, newTabRef)
 	}
-	assertLastCalls(t, e.f, []string{"pane", "run", "w1:p7", adapter.ShellJoin(e.ad.launch.Argv)})
+	assertLastCalls(t, e.f, []string{"pane", "run", "w1:p7", relaunchCommand("aaaa1111", false)})
 }
 
 func TestReopen_DoesNotCheckDirs_WhenTaskIsShared(t *testing.T) {
@@ -325,8 +344,8 @@ func TestReopen_UsesLiveStatus_WhenTaskWasShownAsRunning(t *testing.T) {
 			if res.Action == ReopenFocused {
 				t.Fatalf("Action = %q, want the task relaunched", res.Action)
 			}
-			if got := paneCommand(t, e.f); !strings.Contains(got, "claude") {
-				t.Fatalf("pane command = %q, want the agent launched", got)
+			if got := paneCommand(t, e.f); !strings.Contains(got, "hook relaunch aaaa1111") {
+				t.Fatalf("pane command = %q, want the relaunch command", got)
 			}
 		})
 	}
@@ -351,7 +370,7 @@ func TestReopen_ClosedTask_CreatesTabAndRunsStart_WhenNoSessionStored(t *testing
 			"tab", "create", "--workspace", "w1", "--cwd", "/src/shop", "--label", "t1", "--no-focus",
 			"--env", "MULTIROOT_TASK_ID=aaaa1111", "--env", "A=1", "--env", "B=2", "--env", "ADAPTER_ONE=1",
 		},
-		[]string{"pane", "run", "w1:p7", adapter.ShellJoin(e.ad.launch.Argv)},
+		[]string{"pane", "run", "w1:p7", relaunchCommand("aaaa1111", false)},
 	)...)
 	if res.Action != ReopenStarted {
 		t.Fatalf("Action = %q, want %q", res.Action, ReopenStarted)
@@ -379,14 +398,28 @@ func TestReopen_ClosedTask_Resumes_WhenSessionStored(t *testing.T) {
 	if res.Action != ReopenResumed {
 		t.Fatalf("Action = %q, want %q", res.Action, ReopenResumed)
 	}
-	if !reflect.DeepEqual(e.ad.resumed, []string{"sess-aaaa1111"}) {
-		t.Fatalf("resumed = %q, want sess-aaaa1111", e.ad.resumed)
+	if len(e.ad.resumed) == 0 || slices.ContainsFunc(e.ad.resumed, func(id string) bool { return id != "sess-aaaa1111" }) {
+		t.Fatalf("resumed = %q, want only sess-aaaa1111", e.ad.resumed)
 	}
 	create := []string{
 		"tab", "create", "--workspace", "w1", "--cwd", "/src/shop", "--label", "t1", "--no-focus",
 		"--env", "MULTIROOT_TASK_ID=aaaa1111", "--env", "A=1", "--env", "B=2", "--env", "R=1",
 	}
-	assertLastCalls(t, e.f, create, []string{"pane", "run", "w1:p7", adapter.ShellJoin(e.ad.resume.Argv)})
+	assertLastCalls(t, e.f,
+		create,
+		[]string{"pane", "run", "w1:p7", relaunchCommand("aaaa1111", false)},
+		[]string{"--version"},
+		[]string{
+			"pane", "report-agent", "w1:p7",
+			"--source", "multiroot", "--agent", "claude", "--state", "idle",
+			"--seq", strconv.FormatInt(startNow.UnixNano(), 10),
+			"--agent-session-id", "sess-aaaa1111",
+			"--", "env", "/opt/multiroot", "hook", "relaunch", "aaaa1111",
+		},
+	)
+	if len(res.Warnings) != 0 {
+		t.Fatalf("Warnings = %q, want none", res.Warnings)
+	}
 	want := e.reopened(newTabRef)
 	if got := e.stored(t); !reflect.DeepEqual(got, want) {
 		t.Fatalf("stored task = %+v, want %+v (session id kept)", got, want)
@@ -408,9 +441,10 @@ func TestReopen_Starts_WhenAdapterCannotResume(t *testing.T) {
 			if !reflect.DeepEqual(e.ad.resumed, []string{"sess-aaaa1111"}) {
 				t.Fatalf("resumed = %q, want Resume tried with the stored session", e.ad.resumed)
 			}
-			if !strings.Contains(paneCommand(t, e.f), adapter.ShellJoin(e.ad.launch.Argv)) {
-				t.Fatalf("pane command = %q, want the start argv", paneCommand(t, e.f))
+			if got := paneCommand(t, e.f); !strings.Contains(got, relaunchCommand("aaaa1111", false)) {
+				t.Fatalf("pane command = %q, want the relaunch command", got)
 			}
+			assertNoReport(t, e.f)
 			if got := e.stored(t).AgentSessionID; got != "sess-aaaa1111" {
 				t.Fatalf("AgentSessionID = %q, want it kept", got)
 			}
@@ -434,9 +468,10 @@ func TestReopen_StartsFresh_WhenFreshAndSessionStored(t *testing.T) {
 			if len(e.ad.resumed) != 0 {
 				t.Fatalf("Resume asked for %q, want none with Fresh", e.ad.resumed)
 			}
-			if strings.Contains(paneCommand(t, e.f), "--resume") {
-				t.Fatalf("pane command = %q, want the start argv", paneCommand(t, e.f))
+			if got := paneCommand(t, e.f); !strings.Contains(got, relaunchCommand("aaaa1111", true)) {
+				t.Fatalf("pane command = %q, want the relaunch command with --fresh", got)
 			}
+			assertNoReport(t, e.f)
 			if got := e.stored(t).AgentSessionID; got != "sess-aaaa1111" {
 				t.Fatalf("AgentSessionID = %q, want it kept until the new hook replaces it", got)
 			}
@@ -472,9 +507,8 @@ func TestReopen_PassesSpecToAdapter(t *testing.T) {
 				TaskID: "aaaa1111", Dirs: e.task.Dirs, Notes: notes, NotesText: "# notes\n",
 				Self: "/opt/multiroot", StateDir: e.store.Dir(),
 			}
-			last := e.ad.specs[len(e.ad.specs)-1]
-			if !reflect.DeepEqual(last, want) {
-				t.Fatalf("Spec = %+v, want %+v", last, want)
+			if got := e.ad.specs[0]; !reflect.DeepEqual(got, want) {
+				t.Fatalf("Spec = %+v, want %+v", got, want)
 			}
 		})
 	}
@@ -528,23 +562,18 @@ func TestReopen_ChangesNothing_WhenAdapterStartFails(t *testing.T) {
 	}
 }
 
-func TestReopen_WritesLaunchFilesAndReportsWarnings(t *testing.T) {
+func TestReopen_ReportsLaunchWarnings(t *testing.T) {
 	for _, status := range []string{StatusClosed, StatusStopped} {
 		t.Run(status, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "state", "claude-hooks.json")
 			e := newReopenEnv(t, status)
 			e.ad.resume = &adapter.Launch{
 				Argv:     []string{"claude", "--resume", "x"},
-				Files:    map[string][]byte{path: []byte("hook\n")},
 				Warnings: []string{"untested codex"},
 			}
 
 			res, err := e.reopen(ReopenOpts{})
 			if err != nil {
 				t.Fatal(err)
-			}
-			if b, err := os.ReadFile(path); err != nil || string(b) != "hook\n" {
-				t.Fatalf("launch file = %q, %v, want its content written", b, err)
 			}
 			if !reflect.DeepEqual(res.Warnings, []string{"untested codex"}) {
 				t.Fatalf("Warnings = %q, want the launch warning", res.Warnings)
@@ -562,13 +591,8 @@ func TestReopen_NeverRunsSetupCommands(t *testing.T) {
 	if _, err := e.reopen(ReopenOpts{}); err != nil {
 		t.Fatal(err)
 	}
-	var runs [][]string
-	for _, c := range e.f.calls {
-		if len(c) >= 2 && c[0] == "pane" && c[1] == "run" {
-			runs = append(runs, c)
-		}
-	}
-	want := calls([]string{"pane", "run", "w1:p7", adapter.ShellJoin(e.ad.launch.Argv)})
+	runs := paneRunCalls(e.f)
+	want := calls([]string{"pane", "run", "w1:p7", relaunchCommand("aaaa1111", false)})
 	if !reflect.DeepEqual(runs, want) {
 		t.Fatalf("pane run calls = %q, want only the agent: %q", runs, want)
 	}
@@ -585,7 +609,7 @@ func TestReopen_ClosedTask_FocusesNewTab_WhenFocus(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLastCalls(t, e.f,
-		[]string{"pane", "run", "w1:p7", adapter.ShellJoin(e.ad.launch.Argv)},
+		[]string{"pane", "run", "w1:p7", relaunchCommand("aaaa1111", false)},
 		[]string{"workspace", "focus", "w1"},
 		[]string{"tab", "focus", "w1:t5"},
 	)
@@ -639,7 +663,7 @@ func TestReopen_ClosedTask_CreatesWorkspaceAndClearsRefs_WhenWorkspaceGone(t *te
 			"tab", "create", "--workspace", "w9", "--cwd", "/src/shop", "--label", "t1", "--no-focus",
 			"--env", "MULTIROOT_TASK_ID=aaaa1111", "--env", "A=1", "--env", "B=2",
 		},
-		[]string{"pane", "run", "w9:p7", adapter.ShellJoin(e.ad.launch.Argv)},
+		[]string{"pane", "run", "w9:p7", relaunchCommand("aaaa1111", false)},
 	)
 	st := loadState(t, e.store)
 	if got := st.Workspaces["shop"].HerdrWorkspaceID; got != "w9" {
@@ -666,7 +690,7 @@ func TestReopen_ClosedTask_ClosesNewTab_WhenPaneRunFails(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	assertLastCalls(t, e.f,
-		[]string{"pane", "run", "w1:p7", adapter.ShellJoin(e.ad.launch.Argv)},
+		[]string{"pane", "run", "w1:p7", relaunchCommand("aaaa1111", false)},
 		[]string{"tab", "close", "w1:t5"},
 	)
 	assertStateUnchanged(t, e.store, before)
@@ -722,7 +746,7 @@ func TestReopen_ClosedTask_ClosesNewTab_WhenSavingStateFails(t *testing.T) {
 		t.Fatal("expected error")
 	}
 	assertLastCalls(t, e.f,
-		[]string{"pane", "run", "w1:p7", adapter.ShellJoin(e.ad.launch.Argv)},
+		[]string{"pane", "run", "w1:p7", relaunchCommand("aaaa1111", false)},
 		[]string{"tab", "close", "w1:t5"},
 	)
 	assertStateUnchanged(t, e.store, before)
@@ -738,7 +762,7 @@ func TestReopen_StoppedTask_RunsAgentInRootPane(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	cmd := stoppedCommand("/src/shop", "aaaa1111", []string{"A=1", "B=2", "R=1", "S=2"}, e.ad.resume.Argv)
+	cmd := stoppedCommand("/src/shop", "aaaa1111", false)
 	e.f.assertCalls(t, append(slices.Clone(liveCalls),
 		[]string{"pane", "list"},
 		[]string{"pane", "run", "w1:p2", cmd},
@@ -759,7 +783,7 @@ func TestReopen_StoppedTask_FocusesItsTab_WhenFocus(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertLastCalls(t, e.f,
-		[]string{"pane", "run", "w1:p2", stoppedCommand("/src/shop", "aaaa1111", []string{"A=1", "B=2"}, e.ad.launch.Argv)},
+		[]string{"pane", "run", "w1:p2", stoppedCommand("/src/shop", "aaaa1111", false)},
 		[]string{"workspace", "focus", "w1"},
 		[]string{"tab", "focus", "w1:t2"},
 	)
@@ -778,7 +802,7 @@ func TestReopen_StoppedTask_ReturnsError_WhenPaneRunFails(t *testing.T) {
 			t.Fatalf("unexpected call %q in %q", c, e.f.calls)
 		}
 	}
-	assertLastCalls(t, e.f, []string{"pane", "run", "w1:p2", stoppedCommand("/src/shop", "aaaa1111", []string{"A=1", "B=2"}, e.ad.launch.Argv)})
+	assertLastCalls(t, e.f, []string{"pane", "run", "w1:p2", stoppedCommand("/src/shop", "aaaa1111", false)})
 	assertStateUnchanged(t, e.store, before)
 }
 
@@ -787,4 +811,183 @@ func lastCall(f *fakeHerdr) []string {
 		return []string{"", ""}
 	}
 	return f.calls[len(f.calls)-1]
+}
+
+func TestReopen_StoppedTask_TypesRelaunchWithFresh_WhenFresh(t *testing.T) {
+	e := newReopenEnv(t, StatusStopped)
+
+	if _, err := e.reopen(ReopenOpts{Fresh: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertLastCalls(t, e.f, []string{"pane", "run", "w1:p2", stoppedCommand("/src/shop", "aaaa1111", true)})
+}
+
+func TestReopen_ClosedTask_TypesRelaunchWithFresh_WhenFresh(t *testing.T) {
+	e := newReopenEnv(t, StatusClosed)
+
+	if _, err := e.reopen(ReopenOpts{Fresh: true}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertLastCalls(t, e.f, []string{"pane", "run", "w1:p7", relaunchCommand("aaaa1111", true)})
+}
+
+func TestReopen_TypesNoEnvValues(t *testing.T) {
+	for _, status := range []string{StatusClosed, StatusStopped} {
+		t.Run(status, func(t *testing.T) {
+			e := newReopenEnv(t, status)
+			w := e.ws["shop"]
+			w.Env = map[string]string{"API_TOKEN": "s3cr3t-value"}
+			e.ws["shop"] = w
+			e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "x"}, Env: []string{"LAUNCH_TOKEN=l4unch-value"}}
+
+			if _, err := e.reopen(ReopenOpts{}); err != nil {
+				t.Fatal(err)
+			}
+
+			runs := paneRunCalls(e.f)
+			if len(runs) != 1 {
+				t.Fatalf("pane run calls = %q, want one", runs)
+			}
+			for _, leaked := range []string{"s3cr3t-value", "l4unch-value", "API_TOKEN", "LAUNCH_TOKEN"} {
+				if strings.Contains(strings.Join(runs[0], " "), leaked) {
+					t.Errorf("pane run %q contains %q", runs[0], leaked)
+				}
+			}
+		})
+	}
+}
+
+func TestReopen_RefusesControlCharacterInTypedWords(t *testing.T) {
+	tests := []struct {
+		name   string
+		status string
+		mutate func(t *testing.T, e *reopenEnv)
+	}{
+		{"stopped task's primary dir", StatusStopped, func(t *testing.T, e *reopenEnv) {
+			t.Helper()
+			e.task.Dirs = []string{"/src/sh\x15op", "/src/shop-api"}
+			if err := e.store.Update(func(st *State) error { st.Tasks[0] = e.task; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}},
+		{"multiroot path of a stopped task", StatusStopped, func(_ *testing.T, e *reopenEnv) { e.m.Self = "/opt/multi\x03root" }},
+		{"multiroot path of a closed task", StatusClosed, func(_ *testing.T, e *reopenEnv) { e.m.Self = "/opt/multi\x03root" }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newReopenEnv(t, tt.status)
+			tt.mutate(t, e)
+			before := loadState(t, e.store)
+
+			_, err := e.reopen(ReopenOpts{})
+
+			if !errors.Is(err, ErrControlCharacter) {
+				t.Fatalf("err = %v, want ErrControlCharacter", err)
+			}
+			assertNothingChangedInHerdr(t, e.f)
+			assertStateUnchanged(t, e.store, before)
+		})
+	}
+}
+
+func TestReopen_ClosedResume_RegistersNothingAndWarnsNothing_WhenHerdrOlderThan092(t *testing.T) {
+	e := newReopenEnv(t, StatusClosed)
+	e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}}
+	e.f.handlers["--version"] = replyWith([]byte("herdr 0.9.1\n"))
+
+	res, err := e.reopen(ReopenOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if res.Action != ReopenResumed {
+		t.Fatalf("Action = %q, want %q", res.Action, ReopenResumed)
+	}
+	if len(res.Warnings) != 0 {
+		t.Fatalf("Warnings = %q, want none on herdr 0.9.1", res.Warnings)
+	}
+	if got := reportAgentCalls(e.f); len(got) != 0 {
+		t.Fatalf("report-agent calls = %q, want none", got)
+	}
+	if got := e.stored(t).Herdr; got != newTabRef {
+		t.Fatalf("stored Herdr = %+v, want %+v", got, newTabRef)
+	}
+}
+
+func TestReopen_ClosedResume_WarnsAboutHerdrRestart_WhenRegistrationFails(t *testing.T) {
+	tests := []struct {
+		name   string
+		handle func(e *reopenEnv)
+	}{
+		{"report-agent fails", func(e *reopenEnv) {
+			e.f.handlers["pane report-agent"] = failWith([]byte(`{"id":"x","error":{"code":"pane_not_found","message":"gone"}}`))
+		}},
+		{"version unreadable", func(e *reopenEnv) {
+			e.f.handlers["--version"] = replyWith([]byte("not herdr"))
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newReopenEnv(t, StatusClosed)
+			e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}}
+			tt.handle(e)
+
+			res, err := e.reopen(ReopenOpts{})
+			if err != nil {
+				t.Fatalf("err = %v, want the reopen to succeed", err)
+			}
+
+			if res.Action != ReopenResumed {
+				t.Fatalf("Action = %q, want %q", res.Action, ReopenResumed)
+			}
+			if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "herdr restart") {
+				t.Fatalf("Warnings = %q, want one mentioning a herdr restart", res.Warnings)
+			}
+			want := e.reopened(newTabRef)
+			if got := e.stored(t); !reflect.DeepEqual(got, want) {
+				t.Fatalf("stored task = %+v, want %+v", got, want)
+			}
+		})
+	}
+}
+
+func TestReopen_RegistersNothing_WhenNotAResumedClosedTask(t *testing.T) {
+	resumable := &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}}
+	tests := []struct {
+		name   string
+		status string
+		opts   ReopenOpts
+		noSess bool
+	}{
+		{"stopped task resumed", StatusStopped, ReopenOpts{}, false},
+		{"closed task fresh", StatusClosed, ReopenOpts{Fresh: true}, false},
+		{"closed task without a stored session", StatusClosed, ReopenOpts{}, true},
+		{"running task", "idle", ReopenOpts{}, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newReopenEnv(t, tt.status)
+			e.ad.resume = resumable
+			if tt.noSess {
+				e.task.AgentSessionID = ""
+				if err := e.store.Update(func(st *State) error { st.Tasks[0] = e.task; return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			res, err := e.reopen(tt.opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if got := reportAgentCalls(e.f); len(got) != 0 {
+				t.Errorf("report-agent calls = %q, want none", got)
+			}
+			if len(res.Warnings) != 0 {
+				t.Errorf("Warnings = %q, want none", res.Warnings)
+			}
+		})
+	}
 }

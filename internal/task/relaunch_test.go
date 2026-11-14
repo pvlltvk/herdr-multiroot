@@ -1,0 +1,199 @@
+package task
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
+)
+
+func (e *reopenEnv) relaunch(fresh bool) (Relaunch, error) {
+	return e.m.Relaunch(context.Background(), "aaaa1111", fresh)
+}
+
+func TestRelaunch_ReturnsResumeCommand_WhenSessionStored(t *testing.T) {
+	e := newReopenEnv(t, StatusClosed)
+	e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}, Env: []string{"R=1", "S=2"}}
+	before := loadState(t, e.store)
+
+	got, err := e.relaunch(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := Relaunch{
+		Dir:    "/src/shop",
+		Argv:   []string{"claude", "--resume", "sess-aaaa1111"},
+		Env:    []string{"MULTIROOT_TASK_ID=aaaa1111", "A=1", "B=2", "R=1", "S=2"},
+		Action: ReopenResumed,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("Relaunch = %+v, want %+v", got, want)
+	}
+	if !reflect.DeepEqual(e.ad.resumed, []string{"sess-aaaa1111"}) {
+		t.Fatalf("resumed = %q, want sess-aaaa1111", e.ad.resumed)
+	}
+	e.f.assertCalls(t)
+	assertStateUnchanged(t, e.store, before)
+}
+
+func TestRelaunch_ReturnsStartCommand(t *testing.T) {
+	tests := []struct {
+		name   string
+		fresh  bool
+		resume *adapter.Launch
+		noSess bool
+		asked  []string
+	}{
+		{"fresh with a stored session", true, &adapter.Launch{Argv: []string{"claude", "--resume", "x"}}, false, nil},
+		{"no stored session", false, &adapter.Launch{Argv: []string{"claude", "--resume", "x"}}, true, nil},
+		{"adapter cannot resume", false, nil, false, []string{"sess-aaaa1111"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newReopenEnv(t, StatusClosed)
+			e.ad.resume = tt.resume
+			e.ad.launch.Env = []string{"ADAPTER_ONE=1"}
+			if tt.noSess {
+				e.task.AgentSessionID = ""
+				if err := e.store.Update(func(st *State) error { st.Tasks[0] = e.task; return nil }); err != nil {
+					t.Fatal(err)
+				}
+			}
+
+			got, err := e.relaunch(tt.fresh)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			want := Relaunch{
+				Dir:    "/src/shop",
+				Argv:   e.ad.launch.Argv,
+				Env:    []string{"MULTIROOT_TASK_ID=aaaa1111", "A=1", "B=2", "ADAPTER_ONE=1"},
+				Action: ReopenStarted,
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("Relaunch = %+v, want %+v", got, want)
+			}
+			if !reflect.DeepEqual(e.ad.resumed, tt.asked) {
+				t.Fatalf("resumed = %q, want %q", e.ad.resumed, tt.asked)
+			}
+		})
+	}
+}
+
+func TestRelaunch_WritesLaunchFiles(t *testing.T) {
+	for _, resume := range []bool{false, true} {
+		name := "start"
+		if resume {
+			name = "resume"
+		}
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "state", "claude-hooks.json")
+			e := newReopenEnv(t, StatusClosed)
+			files := map[string][]byte{path: []byte("hook\n")}
+			if resume {
+				e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "x"}, Files: files}
+			} else {
+				e.ad.launch.Files = files
+			}
+
+			if _, err := e.relaunch(false); err != nil {
+				t.Fatal(err)
+			}
+
+			if b, err := os.ReadFile(path); err != nil || string(b) != "hook\n" {
+				t.Fatalf("launch file = %q, %v, want its content written", b, err)
+			}
+		})
+	}
+}
+
+func TestRelaunch_PassesSpecToAdapter(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	notes := filepath.Join(home, "notes.md")
+	if err := os.WriteFile(notes, []byte("# notes\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := newReopenEnv(t, StatusClosed)
+	w := e.ws["shop"]
+	w.Notes = "~/notes.md"
+	e.ws["shop"] = w
+
+	if _, err := e.relaunch(true); err != nil {
+		t.Fatal(err)
+	}
+
+	want := adapter.Spec{
+		TaskID: "aaaa1111", Dirs: e.task.Dirs, Notes: notes, NotesText: "# notes\n",
+		Self: "/opt/multiroot", StateDir: e.store.Dir(),
+	}
+	if len(e.ad.specs) != 1 || !reflect.DeepEqual(e.ad.specs[0], want) {
+		t.Fatalf("Specs = %+v, want [%+v]", e.ad.specs, want)
+	}
+}
+
+func TestRelaunch_Fails_WhenTaskCannotBeLaunched(t *testing.T) {
+	tests := []struct {
+		name   string
+		taskID string
+		mutate func(e *reopenEnv)
+		check  func(t *testing.T, err error)
+	}{
+		{"unknown task", "ffffffff", func(*reopenEnv) {}, func(t *testing.T, err error) {
+			t.Helper()
+			if !errors.Is(err, ErrTaskNotFound) {
+				t.Fatalf("err = %v, want ErrTaskNotFound", err)
+			}
+		}},
+		{"workspace file gone", "aaaa1111", func(e *reopenEnv) { delete(e.ws, "shop") }, func(t *testing.T, err error) {
+			t.Helper()
+			if err == nil || !strings.Contains(err.Error(), "shop/t1") {
+				t.Fatalf("err = %v, want an error naming shop/t1", err)
+			}
+		}},
+		{"notes file missing", "aaaa1111", func(e *reopenEnv) {
+			t.Setenv("HOME", t.TempDir())
+			w := e.ws["shop"]
+			w.Notes = "~/notes.md"
+			e.ws["shop"] = w
+		}, func(t *testing.T, err error) {
+			t.Helper()
+			if err == nil || !strings.Contains(err.Error(), "notes file") {
+				t.Fatalf("err = %v, want the missing notes file", err)
+			}
+		}},
+		{"isolated worktree gone", "aaaa1111", func(e *reopenEnv) {
+			root := t.TempDir()
+			e.task.Isolated = true
+			e.task.Dirs = []string{root, filepath.Join(root, "gone")}
+			if err := e.store.Update(func(st *State) error { st.Tasks[0] = e.task; return nil }); err != nil {
+				t.Fatal(err)
+			}
+		}, func(t *testing.T, err error) {
+			t.Helper()
+			if !errors.Is(err, ErrWorktreeGone) {
+				t.Fatalf("err = %v, want ErrWorktreeGone", err)
+			}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newReopenEnv(t, StatusClosed)
+			tt.mutate(e)
+			before := loadState(t, e.store)
+
+			_, err := e.m.Relaunch(context.Background(), tt.taskID, false)
+
+			tt.check(t, err)
+			e.f.assertCalls(t)
+			assertStateUnchanged(t, e.store, before)
+		})
+	}
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
 	"github.com/pvlltvk/herdr-multiroot/internal/task"
 )
 
@@ -47,6 +48,8 @@ EOF_JSON
 ;;
 "pane list") echo '{"id":"cli:pane:list","result":{"type":"pane_list","panes":[{"pane_id":"w1:p1","tab_id":"w1:t1","workspace_id":"w1"},{"pane_id":"w1:p2","tab_id":"w1:t2","workspace_id":"w1"}]}}';;
 "tab create") echo '{"id":"cli:tab:create","result":{"type":"tab_created","tab":{"tab_id":"w1:t5","workspace_id":"w1","label":"fix-auth"},"root_pane":{"pane_id":"w1:p7","tab_id":"w1:t5","workspace_id":"w1"}}}';;
+"--version "*) echo "herdr 0.9.5";;
+"pane report-agent") echo '{"id":"cli:ok","result":{"type":"ok"}}';;
 "pane run"|"tab focus"|"workspace focus") echo '{"id":"cli:ok","result":{"type":"ok"}}';;
 *) echo "unexpected: $*" >&2; exit 2;;
 esac
@@ -69,6 +72,17 @@ func herdrCalls(t *testing.T, log, prefix string) []string {
 	return lines
 }
 
+// relaunchCommand is what reopen types for the task, as the test binary is the
+// multiroot binary here.
+func relaunchCommand(t *testing.T, args ...string) string {
+	t.Helper()
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return adapter.ShellJoin(append([]string{self, "hook", "relaunch"}, args...))
+}
+
 func withSession(tk task.Task, id string) task.Task {
 	tk.AgentSessionID = id
 	return tk
@@ -86,8 +100,13 @@ func TestReopenClosedTask_ResumesStoredSessionAndFocuses(t *testing.T) {
 		t.Errorf("output = %q, want it to say the task was resumed", out)
 	}
 	runs := herdrCalls(t, log, "pane run")
-	if len(runs) != 1 || !strings.HasPrefix(runs[0], "pane run w1:p7 claude ") || !strings.Contains(runs[0], "--resume sess-1") {
-		t.Errorf("pane run calls = %q, want claude --resume sess-1 in w1:p7", runs)
+	if want := "pane run w1:p7 " + relaunchCommand(t, "aaaa1111"); len(runs) != 1 || runs[0] != want {
+		t.Errorf("pane run calls = %q, want [%q]", runs, want)
+	}
+	reports := herdrCalls(t, log, "pane report-agent")
+	if len(reports) != 1 || !strings.HasPrefix(reports[0], "pane report-agent w1:p7 ") ||
+		!strings.HasSuffix(reports[0], "--agent-session-id sess-1 -- env "+relaunchCommand(t, "aaaa1111")) {
+		t.Errorf("report-agent calls = %q, want the resume registered for the new pane w1:p7", reports)
 	}
 	if got := herdrCalls(t, log, "tab focus"); len(got) != 1 || got[0] != "tab focus w1:t5" {
 		t.Errorf("tab focus calls = %q, want the new tab focused", got)
@@ -110,8 +129,11 @@ func TestReopenFresh_StartsAgentWithoutResume(t *testing.T) {
 		t.Errorf("output = %q, want it to say a new agent was started", out)
 	}
 	runs := herdrCalls(t, log, "pane run")
-	if len(runs) != 1 || strings.Contains(runs[0], "--resume") {
-		t.Errorf("pane run calls = %q, want one without --resume", runs)
+	if want := "pane run w1:p7 " + relaunchCommand(t, "--fresh", "aaaa1111"); len(runs) != 1 || runs[0] != want {
+		t.Errorf("pane run calls = %q, want [%q]", runs, want)
+	}
+	if got := herdrCalls(t, log, "pane report-agent"); len(got) != 0 {
+		t.Errorf("report-agent calls = %q, want none for a fresh reopen", got)
 	}
 }
 
@@ -142,8 +164,8 @@ func TestReopenStoppedTask_RunsAgentInItsRootPane(t *testing.T) {
 		t.Errorf("output = %q, want it to say a new agent was started", out)
 	}
 	runs := herdrCalls(t, log, "pane run")
-	if len(runs) != 1 || !strings.HasPrefix(runs[0], "pane run w1:p1 cd /src/shop && env MULTIROOT_TASK_ID=aaaa1111 ") {
-		t.Errorf("pane run calls = %q, want the agent typed into w1:p1", runs)
+	if want := "pane run w1:p1 cd /src/shop && " + relaunchCommand(t, "aaaa1111"); len(runs) != 1 || runs[0] != want {
+		t.Errorf("pane run calls = %q, want [%q]", runs, want)
 	}
 	if got := herdrCalls(t, log, "tab create"); len(got) != 0 {
 		t.Errorf("tab create calls = %q, want none", got)

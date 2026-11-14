@@ -22,8 +22,9 @@ type ResumeRegistration struct {
 }
 
 // RegisterResume tells herdr how to relaunch the agent of task taskID in its
-// pane after a restart. The command carries the tab's env itself, since
-// herdr runs it in a fresh pane.
+// pane after a restart: `hook relaunch`, which adds the tab's env itself,
+// since herdr runs the command in a fresh pane. herdr keeps the command in
+// its session file, so it holds no env values.
 func (m *Manager) RegisterResume(ctx context.Context, taskID string) (ResumeRegistration, error) {
 	st, err := m.Store.Load()
 	if err != nil {
@@ -53,7 +54,7 @@ func (m *Manager) RegisterResume(ctx context.Context, taskID string) (ResumeRegi
 	if err != nil {
 		return ResumeRegistration{}, fmt.Errorf("task %s: %w", name, err)
 	}
-	launch, ok := a.Resume(t.AgentSessionID, adapter.Spec{TaskID: t.ID, Dirs: t.Dirs, Notes: notes, Self: m.Self, StateDir: m.Store.Dir()})
+	_, ok := a.Resume(t.AgentSessionID, adapter.Spec{TaskID: t.ID, Dirs: t.Dirs, Notes: notes, Self: m.Self, StateDir: m.Store.Dir()})
 	if !ok {
 		return ResumeRegistration{}, fmt.Errorf("task %s: %s cannot resume session %s", name, t.Agent, t.AgentSessionID)
 	}
@@ -65,13 +66,10 @@ func (m *Manager) RegisterResume(ctx context.Context, taskID string) (ResumeRegi
 	if !v.AtLeast(minResumeHerdr) {
 		return ResumeRegistration{}, fmt.Errorf("%w: herdr is %s", ErrResumeUnsupported, v)
 	}
-	argv := append([]string{"env", "MULTIROOT_TASK_ID=" + t.ID}, envList(w.Env)...)
-	argv = append(append(argv, launch.Env...), launch.Argv...)
+	// herdr wants a plain command name first.
+	argv := append([]string{"env"}, m.relaunchArgv(t.ID, false)...)
 	if err := herdr.CheckResumeArgv(argv); err != nil {
 		return ResumeRegistration{}, fmt.Errorf("task %s: %w", name, err)
-	}
-	if err := writeLaunchFiles(launch.Files); err != nil {
-		return ResumeRegistration{}, err
 	}
 	r := ResumeRegistration{PaneID: t.Herdr.PaneID, Seq: m.now().UnixNano()}
 	err = m.Herdr.ReportAgent(ctx, r.PaneID, herdr.AgentReport{

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"os"
 	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
 	"github.com/pvlltvk/herdr-multiroot/internal/herdr"
@@ -19,6 +21,9 @@ var (
 	// ErrRootPaneGone is returned when reopening a stopped task whose tab
 	// exists but whose root pane does not.
 	ErrRootPaneGone = errors.New("the task's root pane is gone; close the tab or finish the task")
+	// ErrControlCharacter is returned when a command typed into a pane
+	// would hold a control character.
+	ErrControlCharacter = errors.New("a control character cannot be typed into a pane")
 )
 
 // ReopenOpts selects the task to reopen.
@@ -81,12 +86,8 @@ func (m *Manager) reopen(ctx context.Context, o ReopenOpts) (ReopenResult, error
 	if err != nil {
 		return ReopenResult{}, fmt.Errorf("task %s: %w", name, err)
 	}
-	if t.Isolated {
-		for _, d := range t.Dirs {
-			if _, err := os.Stat(d); err != nil {
-				return ReopenResult{}, fmt.Errorf("task %s: %s: %w", name, d, ErrWorktreeGone)
-			}
-		}
+	if err := checkWorktrees(t); err != nil {
+		return ReopenResult{}, err
 	}
 
 	live, err := m.liveStatuses(ctx, []Task{t})
@@ -113,37 +114,59 @@ func (m *Manager) reopen(ctx context.Context, o ReopenOpts) (ReopenResult, error
 		return res, nil
 	}
 
+	// The launch here only decides the action and the tab's env: the pane
+	// runs `hook relaunch`, which works the command out again at launch.
 	launch, action, err := m.reopenLaunch(t, w, o.Fresh)
 	if err != nil {
 		return ReopenResult{}, fmt.Errorf("task %s: %w", name, err)
 	}
-	if err := writeLaunchFiles(launch.Files); err != nil {
-		return ReopenResult{}, err
+	relaunch := m.relaunchArgv(t.ID, o.Fresh)
+	typed := relaunch
+	if live[0].Status == StatusStopped {
+		typed = append([]string{t.Dirs[0]}, relaunch...)
 	}
-	env := append([]string{"MULTIROOT_TASK_ID=" + t.ID}, envList(w.Env)...)
-	env = append(env, launch.Env...)
+	if err := checkTyped(typed); err != nil {
+		return ReopenResult{}, fmt.Errorf("task %s: %w", name, err)
+	}
 
+	res := ReopenResult{Action: action, Warnings: launch.Warnings}
 	if live[0].Status == StatusStopped {
 		// The pane's shell may be elsewhere, and after a herdr restart it no
-		// longer has the tab's env.
-		cmd := adapter.ShellJoin([]string{"cd", t.Dirs[0]}) + " && " +
-			adapter.ShellJoin(append(append([]string{"env"}, env...), launch.Argv...))
+		// longer has the tab's env; relaunch adds the env itself.
+		cmd := adapter.ShellJoin([]string{"cd", t.Dirs[0]}) + " && " + adapter.ShellJoin(relaunch)
 		if err := m.Herdr.RunInPane(ctx, t.Herdr.PaneID, cmd); err != nil {
 			return ReopenResult{}, err
 		}
 	} else {
-		if t, err = m.reopenInNewTab(ctx, t, w, env, launch.Argv); err != nil {
+		if t, err = m.reopenInNewTab(ctx, t, w, taskEnv(t, w, launch), relaunch); err != nil {
 			return ReopenResult{}, err
+		}
+		// The agent's own hook may not report before the next herdr restart:
+		// Codex runs it with the first message.
+		if action == ReopenResumed {
+			if _, err := m.RegisterResume(ctx, t.ID); err != nil && !errors.Is(err, ErrResumeUnsupported) {
+				res.Warnings = append(res.Warnings, fmt.Sprintf("the agent will not be resumed after a herdr restart until it reports its session: %v", err))
+			}
 		}
 	}
 
-	res := ReopenResult{Task: t, Action: action, Warnings: launch.Warnings}
+	res.Task = t
 	if o.Focus {
 		if err := m.focus(ctx, t.Herdr); err != nil {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("task reopened, but its tab could not be focused: %v", err))
 		}
 	}
 	return res, nil
+}
+
+// checkTyped refuses words that would act as keys when typed into a pane.
+func checkTyped(words []string) error {
+	for _, w := range words {
+		if strings.ContainsFunc(w, unicode.IsControl) {
+			return fmt.Errorf("%q: %w", w, ErrControlCharacter)
+		}
+	}
+	return nil
 }
 
 func (m *Manager) reopenLaunch(t Task, w workspace.Workspace, fresh bool) (adapter.Launch, ReopenAction, error) {

@@ -80,9 +80,7 @@ func TestRegisterResume_ReportsResumeCommand_WhenHerdrSupportsIt(t *testing.T) {
 			"--seq", strconv.FormatInt(seq, 10),
 			"--agent-session-id", "sess-" + resumeTaskID,
 			"--",
-			"env", "MULTIROOT_TASK_ID=" + resumeTaskID, "A=1", "B=2",
-			"CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1",
-			"claude", "--resume", "sess-" + resumeTaskID, "--add-dir", "/wt/web",
+			"env", "/opt/multiroot", "hook", "relaunch", resumeTaskID,
 		},
 	)
 	if len(ad.resumed) != 1 || ad.resumed[0] != "sess-"+resumeTaskID {
@@ -124,7 +122,7 @@ func specEqual(a, b adapter.Spec) bool {
 }
 
 func TestRegisterResume_UsesBuiltinClaudeAdapter_WhenAdaptersNil(t *testing.T) {
-	m, store, f, _ := resumeFixture(t, "0.9.5")
+	m, _, f, _ := resumeFixture(t, "0.9.5")
 	m.Adapters = nil
 
 	if _, err := m.RegisterResume(context.Background(), resumeTaskID); err != nil {
@@ -135,19 +133,38 @@ func TestRegisterResume_UsesBuiltinClaudeAdapter_WhenAdaptersNil(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("report-agent calls = %q, want 1", calls)
 	}
-	hooks := filepath.Join(store.Dir(), "claude-hooks.json")
 	argv := strings.Join(calls[0], " ")
-	for _, want := range []string{
-		"-- env MULTIROOT_TASK_ID=" + resumeTaskID + " A=1 B=2 CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1 claude --settings " + hooks,
-		"--resume sess-" + resumeTaskID + " --add-dir /wt/web",
-	} {
+	for _, want := range []string{"--agent claude", "--agent-session-id sess-" + resumeTaskID, "-- env /opt/multiroot hook relaunch " + resumeTaskID} {
 		if !strings.Contains(argv, want) {
 			t.Errorf("argv %q lacks %q", argv, want)
 		}
 	}
 }
 
-func TestRegisterResume_WritesLaunchFiles(t *testing.T) {
+func TestRegisterResume_KeepsEnvAndAgentCommandOutOfTheArgv(t *testing.T) {
+	m, _, f, _ := resumeFixture(t, "0.9.5")
+	ws := startWorkspace()
+	ws.Env = map[string]string{"API_TOKEN": "it's-s3cr3t", "A": strings.Repeat("x", 9000)}
+	m.Workspaces = mapWorkspaces{ws.Name: ws}
+	m.Adapters["claude"].(*fakeAdapter).resume.Env = []string{"LAUNCH_SECRET=l4unch"}
+
+	if _, err := m.RegisterResume(context.Background(), resumeTaskID); err != nil {
+		t.Fatalf("err = %v, want workspace env values to play no part in the registered argv", err)
+	}
+
+	calls := reportAgentCalls(f)
+	if len(calls) != 1 {
+		t.Fatalf("report-agent calls = %q, want 1", calls)
+	}
+	joined := strings.Join(calls[0], " ")
+	for _, leaked := range []string{"s3cr3t", "API_TOKEN", "l4unch", "claude --resume", "xxxx"} {
+		if strings.Contains(joined, leaked) {
+			t.Errorf("report-agent call %q contains %q", joined, leaked)
+		}
+	}
+}
+
+func TestRegisterResume_DoesNotWriteLaunchFiles(t *testing.T) {
 	m, store, _, ad := resumeFixture(t, "0.9.5")
 	path := filepath.Join(store.Dir(), "claude-hooks.json")
 	ad.resume.Files = map[string][]byte{path: []byte("hook\n")}
@@ -156,8 +173,8 @@ func TestRegisterResume_WritesLaunchFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if b, err := os.ReadFile(path); err != nil || string(b) != "hook\n" {
-		t.Fatalf("hooks file = %q, %v; want the launch file content", b, err)
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("stat %s = %v, want no launch file written by registering", path, err)
 	}
 }
 
@@ -175,17 +192,16 @@ func TestRegisterResume_ReturnsErrResumeUnsupported_WhenHerdr091(t *testing.T) {
 func TestRegisterResume_RefusesArgvHerdrRejects(t *testing.T) {
 	tests := []struct {
 		name string
-		env  map[string]string
+		self string
 	}{
-		{"apostrophe in env value", map[string]string{"A": "it's"}},
-		{"over 8 KiB", map[string]string{"A": strings.Repeat("x", 5000), "B": strings.Repeat("y", 4000)}},
+		{"apostrophe in the multiroot path", "/opt/it's/multiroot"},
+		{"control character in the multiroot path", "/opt/multi\x03root"},
+		{"over 8 KiB", "/opt/" + strings.Repeat("x", 9000)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			m, store, f, _ := resumeFixture(t, "0.9.5")
-			ws := startWorkspace()
-			ws.Env = tt.env
-			m.Workspaces = mapWorkspaces{ws.Name: ws}
+			m.Self = tt.self
 			err := m.RecordSession(context.Background(), SessionReport{
 				Agent: "claude", TaskID: resumeTaskID, PaneID: "w1:p2", SessionID: "sess-stored",
 				Cwd: "/wt/api", Transcript: "/t.jsonl",
@@ -287,7 +303,7 @@ func codexResumeFixture(t *testing.T, codexVersion string) (*Manager, *fakeHerdr
 	return m, f
 }
 
-func TestRegisterResume_CodexReportsResumeCommandWithHook_WhenCodexIsTested(t *testing.T) {
+func TestRegisterResume_CodexReportsRelaunchCommand_WhenCodexIsTested(t *testing.T) {
 	m, f := codexResumeFixture(t, "codex-cli 0.167.0")
 
 	got, err := m.RegisterResume(context.Background(), resumeTaskID)
@@ -310,21 +326,10 @@ func TestRegisterResume_CodexReportsResumeCommandWithHook_WhenCodexIsTested(t *t
 		"--seq", strconv.FormatInt(seq, 10),
 		"--agent-session-id", "sess-" + resumeTaskID,
 		"--",
-		"env", "MULTIROOT_TASK_ID=" + resumeTaskID, "A=1", "B=2",
-		"codex", "resume", "sess-" + resumeTaskID, "-C", "/wt/api", "--add-dir", "/wt/web", "-c",
+		"env", "/opt/multiroot", "hook", "relaunch", resumeTaskID,
 	}
-	if len(call) != len(wantHead)+1 || !slices.Equal(call[:len(wantHead)], wantHead) {
-		t.Fatalf("argv = %q, want %q followed by the hook option", call, wantHead)
-	}
-	hook := call[len(call)-1]
-	command := adapter.ShellJoin([]string{"/opt/multiroot", "hook", "codex-session"})
-	for _, want := range []string{"hooks={SessionStart=", `command="` + command + `"`, `trusted_hash="sha256:`} {
-		if !strings.Contains(hook, want) {
-			t.Errorf("hook option %q lacks %q", hook, want)
-		}
-	}
-	if strings.Contains(strings.Join(call, " "), "developer_instructions") {
-		t.Errorf("argv %q has developer_instructions, want none on resume", call)
+	if !slices.Equal(call, wantHead) {
+		t.Fatalf("argv = %q, want %q (the relaunch command, not the codex argv)", call, wantHead)
 	}
 }
 
