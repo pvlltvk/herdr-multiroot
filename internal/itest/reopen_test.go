@@ -31,8 +31,11 @@ env = { FOO = "bar baz", FAKE_CLAUDE_OUT = %q }
 path = %q
 `, out, api))
 	e.mustMultiroot("start", "shop", "t1", "--no-focus")
+	// herdr before 0.9.2 cannot take the registration; the worker is done
+	// either way.
 	eventually(e.t, 15*time.Second, "the hook worker to finish", func() bool {
-		return strings.Contains(e.hookLog(), "registered ")
+		log := e.hookLog()
+		return strings.Contains(log, " seq=") || strings.Contains(log, "resume not registered: ")
 	})
 	tk = *e.state().Find("shop", "t1")
 	if tk.AgentSessionID == "" {

@@ -129,8 +129,10 @@ func TestHookStoresIDWithoutResumeOn091(t *testing.T) {
 	eventually(t, 15*time.Second, "the hook to store the session id", func() bool {
 		return e.state().Tasks[0].AgentSessionID != ""
 	})
-	time.Sleep(3 * time.Second)
-	if log := e.hookLog(); strings.Contains(log, "registered") {
+	eventually(t, 15*time.Second, "the worker to give up registering", func() bool {
+		return strings.Contains(e.hookLog(), "resume not registered: ")
+	})
+	if log := e.hookLog(); strings.Contains(log, " seq=") {
 		t.Errorf("hook.log registered a resume command on herdr %s:\n%s", v, log)
 	}
 }
