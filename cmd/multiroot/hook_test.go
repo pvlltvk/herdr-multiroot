@@ -259,3 +259,60 @@ func jsonString(s string) string {
 	b, _ := json.Marshal(s)
 	return string(b)
 }
+
+func TestHookCmd_TruncatesLog_WhenItIsOverOneMiB(t *testing.T) {
+	f := newHookFixture(t)
+	path := filepath.Join(f.env.stateDir(), "hook.log")
+	if err := os.WriteFile(path, bytes.Repeat([]byte("old line\n"), 1<<17), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	_, _, err := runHook(t, "not json", "claude-session")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	log := f.hookLog()
+	if strings.Contains(log, "old line") || !strings.Contains(log, "parse payload") {
+		t.Errorf("hook.log = %d bytes starting %.80q, want only the new line", len(log), log)
+	}
+}
+
+func TestHookWorker_RegistersResumeWithHerdr(t *testing.T) {
+	f := newHookFixture(t)
+	delay := hookReportDelay
+	hookReportDelay = 0
+	t.Cleanup(func() { hookReportDelay = delay })
+	if err := os.MkdirAll(filepath.Dir(f.env.workspaceFile("shop")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.env.workspaceFile("shop"), []byte("name = \"shop\"\n[[repos]]\npath = \""+f.primary+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	calls := filepath.Join(t.TempDir(), "calls.log")
+	fakeHerdrBin(t, `printf '%s\n' "$*" >> '`+calls+`'
+case "$1" in
+--version) echo "herdr 0.9.5";;
+pane) echo '{"id":"cli:ok","result":{"type":"ok"}}';;
+*) echo "unexpected: $*" >&2; exit 2;;
+esac
+`)
+
+	out, _, err := runHook(t, "", "worker", "--agent", "claude", "--task", hookTaskID, "--pane", hookPane,
+		"--session", "sess-1", "--cwd", f.primary, "--transcript", "/home/u/.claude/projects/x/sess-1.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if !strings.Contains(out, "registered "+hookTaskID+" "+hookPane+" seq=") {
+		t.Errorf("worker log = %q, want the registration", out)
+	}
+	b, err := os.ReadFile(calls)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "pane report-agent " + hookPane + " --source multiroot --agent claude --state idle --seq "
+	if !strings.Contains(string(b), want) || !strings.Contains(string(b), "--agent-session-id sess-1 -- ") {
+		t.Errorf("herdr calls = %q, want report-agent for %s with session sess-1", b, hookPane)
+	}
+}

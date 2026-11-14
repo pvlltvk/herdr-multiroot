@@ -19,9 +19,12 @@ import (
 )
 
 const (
-	maxHookPayload  = 1 << 20
-	hookReportDelay = time.Second
+	maxHookPayload = 1 << 20
+	maxHookLog     = 1 << 20
 )
+
+// hookReportDelay is a variable so tests can skip the wait.
+var hookReportDelay = time.Second
 
 func newHookCmd() *cobra.Command {
 	cmd := &cobra.Command{
@@ -154,7 +157,16 @@ func openHookLog(stateDir string) (*os.File, error) {
 	if err := os.MkdirAll(stateDir, 0o700); err != nil {
 		return nil, err
 	}
-	return os.OpenFile(filepath.Join(stateDir, "hook.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	f, err := os.OpenFile(filepath.Join(stateDir, "hook.log"), os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	// Every session start, /clear and resume appends to the log; old lines
+	// are only useful while the problem they show is fresh.
+	if fi, err := f.Stat(); err == nil && fi.Size() > maxHookLog {
+		_ = f.Truncate(0)
+	}
+	return f, nil
 }
 
 func logHookf(w io.Writer, format string, args ...any) {
