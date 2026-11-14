@@ -328,8 +328,8 @@ func TestRegisterResume_CodexReportsResumeCommandWithHook_WhenCodexIsTested(t *t
 	}
 }
 
-func TestRegisterResume_CodexFails_WhenCodexVersionIsUntested(t *testing.T) {
-	m, f := codexResumeFixture(t, "codex-cli 0.168.0")
+func TestRegisterResume_CodexFails_WhenCodexIsTooOld(t *testing.T) {
+	m, f := codexResumeFixture(t, "codex-cli 0.166.4")
 
 	_, err := m.RegisterResume(context.Background(), resumeTaskID)
 

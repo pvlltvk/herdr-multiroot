@@ -17,7 +17,7 @@ Status: early.
 - Go 1.27 to build (the toolchain directive fetches go1.27.3 automatically)
 - [Claude Code](https://claude.com/claude-code) (`claude`) or the
   [Codex CLI](https://github.com/openai/codex) (`codex`) on `PATH`; Codex tasks
-  resume only on Codex 0.167.x, the release multiroot was tested with
+  resume only on Codex 0.167 or newer
 - One herdr session: multiroot keeps one state for all of them, so with several
   named sessions (`herdr --session`) its tasks can be matched to the wrong
   workspace or tab
@@ -150,8 +150,9 @@ Limits:
   written to `~/.claude` or `~/.codex`. It never stops the agent: it prints
   nothing, always succeeds, and logs problems to `hook.log` in multiroot's state
   directory (`$XDG_STATE_HOME/herdr/plugins/multiroot`).
-- Codex is given its hook only on a tested release (0.167.x). On another one the
-  task starts with a warning, and reopening it starts a new agent.
+- Codex is given its hook only on 0.167 or newer. On an older one the task
+  starts with a warning, and reopening it starts a new agent. The hook relies on
+  Codex internals; if a newer Codex asks you to review the hook, it changed them.
 - A resumed Codex keeps the workspace notes it started with; notes edited later
   reach it only with a fresh agent.
 - herdr accepts a resume command of at most 64 words and 8 KiB, without

@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -15,13 +16,14 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// codexTestedRelease is the Codex release whose hook trust key and hash
-// codexHookConfig reproduces (see codexhook.go).
-const codexTestedRelease = "0.167."
+// codexHookMinor is the first Codex 0.x release whose hook trust key and hash
+// codexHookConfig reproduces (see codexhook.go). Later releases get the hook
+// too: the key and hash were unchanged through 0.169.
+const codexHookMinor = 167
 
 type codex struct {
 	userInstructions func() (string, error)
-	// tested reports whether the installed Codex is a tested release,
+	// tested reports whether the installed Codex takes the session hook,
 	// asking `codex --version` once.
 	tested func() (bool, string)
 }
@@ -42,7 +44,7 @@ func NewCodex(version, userInstructions func() (string, error)) Adapter {
 				return false, "codex --version printed nothing"
 			}
 			v := fields[len(fields)-1]
-			return strings.HasPrefix(v, codexTestedRelease), "codex " + v
+			return codexTakesHook(v), "codex " + v
 		}),
 	}
 }
@@ -72,7 +74,7 @@ func (c codex) Start(s Spec) (Launch, error) {
 			l.Argv = append(l.Argv, "-c", hook)
 		} else {
 			l.Warnings = append(l.Warnings, fmt.Sprintf(
-				"%s is not a release multiroot was tested with (%sx); the task starts without its session hook and cannot be resumed", version, codexTestedRelease))
+				"%s is older than 0.%d or not a release version; the task starts without its session hook and cannot be resumed", version, codexHookMinor))
 		}
 	}
 	for _, d := range s.Dirs[1:] {
@@ -98,6 +100,21 @@ func (c codex) Resume(sessionID string, s Spec) (Launch, bool) {
 		l.Argv = append(l.Argv, "-c", hook)
 	}
 	return l, true
+}
+
+// codexTakesHook reports whether version, as `codex --version` prints it, is
+// 0.167 or newer; a pre-release suffix on the patch is ignored.
+func codexTakesHook(version string) bool {
+	parts := strings.SplitN(version, ".", 3)
+	if len(parts) < 2 {
+		return false
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minor, err2 := strconv.Atoi(parts[1])
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return major > 0 || minor >= codexHookMinor
 }
 
 func sessionHookOption(s Spec) (string, bool) {

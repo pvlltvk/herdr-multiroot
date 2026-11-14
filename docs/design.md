@@ -130,7 +130,7 @@ herdr relaunches a pane's agent after a restart if a reporter registered a resum
 -c 'hooks={SessionStart=[{hooks=[{type="command",command="<multiroot> hook codex-session"}]}],state={"/<session-flags>/config.toml:session_start:0:0"={trusted_hash="sha256:<H>"}}}'
 ```
 
-H is the sha256 of the compact JSON, keys sorted and no HTML escaping, of `{"event_name":"session_start","hooks":[{"async":false,"command":…,"timeout":600,"type":"command"}]}`, as Codex computes it (reproduced against the fixtures in Codex's `core/tests/suite/hooks.rs`). The key and hash are internals of Codex, so the hook is passed only when `codex --version` is 0.167.x, checked once per process; another version starts without it, with a warning, and reopens fresh.
+H is the sha256 of the compact JSON, keys sorted and no HTML escaping, of `{"event_name":"session_start","hooks":[{"async":false,"command":…,"timeout":600,"type":"command"}]}`, as Codex computes it (reproduced against the fixtures in Codex's `core/tests/suite/hooks.rs`). The key and hash are internals of Codex, so the hook is passed only when `codex --version` is 0.167 or newer (major above 0, or minor at least 167; a suffix on the patch is ignored), checked once per process; an older or unreadable version starts without it, with a warning, and reopens fresh. Newer releases get the hook by default, since an exact match turned resume off with every Codex upgrade; a release that changed the key or hash shows the hook for review on every launch, which the smoke of a new release catches. The `codex-rs/hooks` crate, which holds both, is unchanged from 0.167.1 to 0.169.0 apart from a fixture tool.
 
 - Verified on 0.167.0 and 0.167.1 through multiroot: no review prompt, the stored id is the rollout's id, the hook adds nothing to the conversation, `/clear` stores the new id, a failing hook does not block the turn, and `~/.codex/config.toml` is unchanged (sha256 before and after). On 0.167.1 the hook fires at session start, before the first turn. Codex runs hooks with `$SHELL -lc`; a login shell that prints something on startup would reach the model as context.
 - Resume: `codex resume <id> -C <primary> --add-dir … -c <hook>`, without `developer_instructions`. Codex keeps the developer message of the session it resumes, so the notes persist; notes edited later reach only a fresh agent. Verified after a herdr restart: the conversation, the extra dirs and the notes came back in the task's pane.
@@ -153,7 +153,7 @@ Finish works from the task's state (worktree paths, branch, bases), so a repo dr
 A task whose tab is gone shows as `closed`. A task whose tab exists but has no agent (the user quit it, or herdr restarted without a registered resume) shows as `stopped`. `Manager.Reopen`, used by `multiroot reopen` and by `Enter`/`R` in the popup, runs under the ops lock and decides from the live status, not from what the popup showed:
 
 - Refusals, before anything changes: an unknown task; a workspace file that is gone (its env and notes are needed); an isolated task with a missing worktree dir (`finish it`); a stopped task whose root pane is gone while its tab exists (`close the tab or finish the task`). The notes file must exist, as at start.
-- The command: the adapter's resume command when a session id is stored and the adapter can resume (Codex only on a tested release), else its start command. `--fresh`/`R` always start, and keep the stored id until the new session's hook replaces it. Setup commands are not run again.
+- The command: the adapter's resume command when a session id is stored and the adapter can resume (Codex only on 0.167 or newer), else its start command. `--fresh`/`R` always start, and keep the stored id until the new session's hook replaces it. Setup commands are not run again.
 - **closed:** open the herdr workspace if needed (as `open`, without focus), create a tab labelled with the task in its primary dir with `MULTIROOT_TASK_ID`, the workspace env and the adapter's env, run the command there, then save the new tab and pane ids. If the run or the save fails, the new tab is closed and the task stays as it was, so reopen can run again; a herdr workspace that had to be created stays, with its id saved (as `start`).
 - **stopped:** type `cd <primary> && env MULTIROOT_TASK_ID=<id> K=V … <argv>` into the root pane: its shell may be elsewhere, and after a herdr restart it no longer has the tab's env. Stored state does not change. Run from inside that pane, the command waits in the shell's input until `multiroot reopen` exits (verified by itest).
 - **an agent is running** (any other status): focus only.
@@ -313,7 +313,7 @@ type Launch struct {
     Argv     []string
     Env      []string
     Files    map[string][]byte // written by the manager before the launch (Claude's hooks file)
-    Warnings []string          // shown to the user (Codex: untested release, no hook)
+    Warnings []string          // shown to the user (Codex: older than 0.167, no hook)
 }
 
 type Adapter interface {
@@ -330,7 +330,7 @@ type Adapter interface {
 | Start | `claude --settings <hooks.json> [--append-system-prompt-file <notes>] --add-dir <dir>…` | `codex [-c developer_instructions=<notes as TOML string>] [-c <hook>] --add-dir <dir>…`, in the primary dir |
 | Extra repos | `--add-dir` (verified) | `--add-dir` (verified, codex-cli 0.166 and 0.167) |
 | Workspace notes | `--append-system-prompt-file <notes>` | `-c developer_instructions="…"` (verified with `codex debug prompt-input`: a separate developer message; the global `AGENTS.md` still loads). It replaces a `developer_instructions` the user set in `~/.codex/config.toml`; if one is set, herdr-multiroot prepends it to the notes |
-| Session id | from the `SessionStart` hook payload | from the `SessionStart` hook payload, on 0.167.x (see "Resume") |
+| Session id | from the `SessionStart` hook payload | from the `SessionStart` hook payload, on 0.167 or newer (see "Resume") |
 | Resume | `claude --settings … --resume <id> --add-dir <dir>…` (verified after a herdr restart) | `codex resume <id> -C <primary> --add-dir <dir>… -c <hook>` (verified after a herdr restart) |
 | Env | `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` so repo `CLAUDE.md` files of extra dirs load | — |
 

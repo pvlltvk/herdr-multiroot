@@ -172,8 +172,11 @@ func TestCodexStart_WithoutSelfOrStateDirHasNoHook(t *testing.T) {
 	}
 }
 
-func TestCodexStart_AnyPatchOf0167HasHook(t *testing.T) {
-	for _, v := range []string{"codex-cli 0.167.0", "codex-cli 0.167.9\n", "codex-cli 0.167.12"} {
+func TestCodexStart_0167AndNewerHaveHook(t *testing.T) {
+	for _, v := range []string{
+		"codex-cli 0.167.0", "codex-cli 0.167.9\n", "codex-cli 0.167.12", "codex-cli 0.169.0",
+		"codex-cli 0.1000.0", "codex-cli 1.0.0", "codex-cli 1.167.0", "codex-cli 0.170.0-alpha.2",
+	} {
 		f := newCodexFakes()
 		f.version = v
 		got, err := f.adapter().Start(codexHookSpec())
@@ -190,8 +193,8 @@ func slicesContain(s []string, v string) bool {
 	return slices.Contains(s, v)
 }
 
-func TestCodexStart_UntestedVersionHasNoHookAndWarns(t *testing.T) {
-	for _, v := range []string{"codex-cli 0.168.0", "codex-cli 0.166.4", "codex-cli 1.167.0"} {
+func TestCodexStart_OlderOrUnreadableVersionHasNoHookAndWarns(t *testing.T) {
+	for _, v := range []string{"codex-cli 0.166.4", "codex-cli 0.16.0", "codex-cli 0.99.9", "codex-cli dev", "codex-cli 0.x.1"} {
 		f := newCodexFakes()
 		f.version = v
 		a := f.adapter()
