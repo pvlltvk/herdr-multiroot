@@ -135,3 +135,50 @@ func make64(word string) []string {
 	}
 	return argv
 }
+
+func TestCheckResumeArgv_NamesWordAndKey_WithoutLeakingValue(t *testing.T) {
+	tests := []struct {
+		name    string
+		argv    []string
+		want    []string
+		notWant []string
+	}{
+		{
+			name:    "apostrophe in an env word",
+			argv:    []string{"env", "API_TOKEN=ab'cd", "claude"},
+			want:    []string{"word 2", "API_TOKEN"},
+			notWant: []string{"ab'cd", "API_TOKEN=ab"},
+		},
+		{
+			name:    "control character in an env word",
+			argv:    []string{"env", "A=1", "SECRET=x\ny", "claude"},
+			want:    []string{"word 3", "SECRET"},
+			notWant: []string{"x\ny", "SECRET=x"},
+		},
+		{
+			name:    "apostrophe in a plain word",
+			argv:    []string{"claude", "--resume", "it's-secret"},
+			want:    []string{"word 3"},
+			notWant: []string{"it's-secret", "secret"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := CheckResumeArgv(tt.argv)
+
+			if !errors.Is(err, ErrResumeArgv) {
+				t.Fatalf("err = %v, want ErrResumeArgv", err)
+			}
+			for _, w := range tt.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q lacks %q", err, w)
+				}
+			}
+			for _, w := range tt.notWant {
+				if strings.Contains(err.Error(), w) {
+					t.Errorf("error %q leaks %q", err, w)
+				}
+			}
+		})
+	}
+}

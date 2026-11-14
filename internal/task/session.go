@@ -5,10 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"regexp"
 )
 
 // ErrSessionIgnored is returned for a session report that is not stored.
 var ErrSessionIgnored = errors.New("session report ignored")
+
+// sessionIDPattern covers Claude's and Codex's ids. The id comes from the
+// hook's stdin and ends up in a command line, so it must not read as an
+// option or carry shell or terminal syntax.
+var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`)
 
 // SessionReport is what an agent's session hook learned: the session the
 // agent in PaneID now runs for the task TaskID.
@@ -27,6 +33,9 @@ type SessionReport struct {
 func (m *Manager) RecordSession(_ context.Context, r SessionReport) error {
 	if r.SessionID == "" {
 		return fmt.Errorf("%w: no session id", ErrSessionIgnored)
+	}
+	if !sessionIDPattern.MatchString(r.SessionID) {
+		return fmt.Errorf("%w: session id %q is not an agent session id", ErrSessionIgnored, r.SessionID)
 	}
 	// Codex's own background sessions run the same hook with the task's
 	// env, but in another directory and without a transcript.

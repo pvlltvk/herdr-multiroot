@@ -104,9 +104,14 @@ func CheckResumeArgv(argv []string) error {
 		return fmt.Errorf("%w: %d words, at most %d", ErrResumeArgv, len(argv), maxResumeArgs)
 	}
 	size := 0
-	for _, a := range argv {
+	for i, a := range argv {
 		if strings.ContainsFunc(a, func(r rune) bool { return r == '\'' || unicode.IsControl(r) }) {
-			return fmt.Errorf("%w: %q has an apostrophe or a control character", ErrResumeArgv, a)
+			// The word may hold a secret; name only where it is.
+			where := fmt.Sprintf("word %d", i+1)
+			if k, _, ok := strings.Cut(a, "="); ok && k != "" && !strings.ContainsFunc(k, func(r rune) bool { return r == '\'' || unicode.IsControl(r) }) {
+				where += " (" + k + "=…)"
+			}
+			return fmt.Errorf("%w: %s has an apostrophe or a control character", ErrResumeArgv, where)
 		}
 		size += len(a) + 1
 	}

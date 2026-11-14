@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -226,5 +227,59 @@ func TestStart_HoldsSessionReportUntilTaskIsStored(t *testing.T) {
 	}
 	if got := storedTask(t, store, res.Task.ID).AgentSessionID; got != "sess-early" {
 		t.Fatalf("AgentSessionID = %q, want sess-early", got)
+	}
+}
+
+func TestRecordSession_StoresSessionID_WhenIDHasAgentFormat(t *testing.T) {
+	ids := []string{
+		"1a625132-b201-4073-92fd-a48853b592ba",
+		"01a1daf4-2b6e-7742-bd4f-6fff6474710a",
+		"fake-123",
+		"a",
+		"A_b-9",
+		strings.Repeat("a", 128),
+	}
+	for _, id := range ids {
+		t.Run(id, func(t *testing.T) {
+			m, store, task := sessionFixture(t)
+			r := reportFor(task)
+			r.SessionID = id
+
+			if err := m.RecordSession(context.Background(), r); err != nil {
+				t.Fatal(err)
+			}
+			if got := storedTask(t, store, task.ID).AgentSessionID; got != id {
+				t.Fatalf("AgentSessionID = %q, want %q", got, id)
+			}
+		})
+	}
+}
+
+func TestRecordSession_Ignores_WhenIDIsNotAnAgentSessionID(t *testing.T) {
+	ids := map[string]string{
+		"an option":            "--dangerously-skip-permissions",
+		"a short option":       "-cx=1",
+		"a space":              "a b",
+		"a control character":  "abc\x03",
+		"a newline":            "abc\n",
+		"a slash":              "a/b",
+		"an apostrophe":        "x'y",
+		"a leading underscore": "_abc",
+		"129 characters":       strings.Repeat("a", 129),
+	}
+	for name, id := range ids {
+		t.Run(name, func(t *testing.T) {
+			m, store, task := sessionFixture(t)
+			before := loadState(t, store)
+			r := reportFor(task)
+			r.SessionID = id
+
+			err := m.RecordSession(context.Background(), r)
+
+			if !errors.Is(err, ErrSessionIgnored) {
+				t.Fatalf("err = %v, want ErrSessionIgnored", err)
+			}
+			assertStateUnchanged(t, store, before)
+		})
 	}
 }
