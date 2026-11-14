@@ -130,9 +130,11 @@ gets one back). It never deletes a branch with commits.
 
 Each agent multiroot starts runs a session hook that tells multiroot which
 conversation it is in, again after `/clear` or a resume. With herdr 0.9.2 or
-newer, multiroot also registers the task's resume command with herdr, so after
-a herdr restart each task comes back by itself in its own tab, in the same
-conversation, with all its repos and the workspace env.
+newer, multiroot also registers `multiroot hook relaunch <task>` with herdr, so
+after a herdr restart each task comes back by itself in its own tab, in the
+same conversation, with all its repos and the workspace env. The relaunch works
+out the agent's command when it runs, so the workspace env stays out of herdr's
+session file and of shell history.
 
 A task whose tab was closed shows as `closed`; one whose agent exited (or that
 herdr could not relaunch) shows as `stopped`. `Enter` in the popup or
@@ -141,7 +143,8 @@ task, in its own pane for a stopped one, resuming the conversation when its
 session is known and starting a new agent otherwise. A task whose agent runs is
 only focused. `R` or `--fresh` always starts a new agent. Setup commands are not
 run again. Reopen refuses a task whose workspace file is gone, and an isolated
-task whose worktree directory is gone (finish it instead).
+task whose worktree directory is gone (finish it instead). From the popup, the
+task's tab gets focus as the popup closes, after you have read any warnings.
 
 Limits:
 
@@ -149,20 +152,22 @@ Limits:
   <state>/claude-hooks.json` for Claude, `-c hooks=…` for Codex); nothing is
   written to `~/.claude` or `~/.codex`. It never stops the agent: it prints
   nothing, always succeeds, and logs problems to `hook.log` in multiroot's state
-  directory (`$XDG_STATE_HOME/herdr/plugins/multiroot`).
+  directory (`$XDG_STATE_HOME/herdr/plugins/multiroot`), which is emptied once it
+  passes 1 MiB.
 - Codex is given its hook only on 0.167 or newer. On an older one the task
   starts with a warning, and reopening it starts a new agent. The hook relies on
   Codex internals; if a newer Codex asks you to review the hook, it changed them.
 - A resumed Codex keeps the workspace notes it started with; notes edited later
   reach it only with a fresh agent.
-- Codex 0.169 runs its hook with your next message, not when it opens. Until
-  you send one, a reopened Codex task is not relaunched after a herdr restart;
-  `Enter` still reopens it.
+- Codex 0.169 runs its hook with your next message, not when it opens. A Codex
+  task reopened in a new tab is registered at once; one reopened in its own
+  pane is relaunched after a herdr restart only once you have sent a message.
+  `Enter` reopens it either way.
 - Codex 0.169 says it is "running without the shared background server" when
   given `-c` options, as every multiroot task is. That is expected.
-- herdr accepts a resume command of at most 64 words and 8 KiB, without
-  apostrophes. A task whose command would not fit (many repos, long env values)
-  is not relaunched after a restart; `Enter` still reopens it.
+- herdr refuses a resume command with an apostrophe in it, so with multiroot
+  installed under such a path tasks are not relaunched after a restart; `Enter`
+  still reopens them.
 - herdr 0.9.1 cannot relaunch agents: tasks show `stopped` after a restart until
   you reopen them.
 
@@ -236,8 +241,9 @@ make by hand in a shell shows at the next of these, or right away with
 herdr detects Claude Code and Codex from the screen. Its optional integrations
 (`herdr integration install claude|codex`) make status detection more reliable;
 herdr-multiroot does not install them. They also register a resume command;
-multiroot registers its own about a second later, which wins, so a restored
-task keeps its repos and env.
+multiroot registers its own about a second later, which should win, so a
+restored task keeps its repos and env (not yet checked with the integrations
+installed).
 
 ## Develop
 
