@@ -155,6 +155,11 @@ Limits:
   Codex internals; if a newer Codex asks you to review the hook, it changed them.
 - A resumed Codex keeps the workspace notes it started with; notes edited later
   reach it only with a fresh agent.
+- Codex 0.169 runs its hook with your next message, not when it opens. Until
+  you send one, a reopened Codex task is not relaunched after a herdr restart;
+  `Enter` still reopens it.
+- Codex 0.169 says it is "running without the shared background server" when
+  given `-c` options, as every multiroot task is. That is expected.
 - herdr accepts a resume command of at most 64 words and 8 KiB, without
   apostrophes. A task whose command would not fit (many repos, long env values)
   is not relaunched after a restart; `Enter` still reopens it.
