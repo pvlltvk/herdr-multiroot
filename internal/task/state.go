@@ -22,18 +22,19 @@ type HerdrRef struct {
 
 // Task is one agent bound to a workspace. It outlives its tab.
 type Task struct {
-	ID             string            `json:"id"`
-	Workspace      string            `json:"workspace"`
-	Name           string            `json:"task"`
-	Agent          string            `json:"agent"`
-	Isolated       bool              `json:"isolated"`
-	Branch         string            `json:"branch,omitempty"`
-	Base           map[string]string `json:"base,omitempty"`
-	Dirs           []string          `json:"dirs"`
-	AgentSessionID string            `json:"agent_session_id,omitempty"`
-	Herdr          HerdrRef          `json:"herdr"`
-	CreatedAt      time.Time         `json:"created_at"`
-	UpdatedAt      time.Time         `json:"updated_at"`
+	ID              string            `json:"id"`
+	Workspace       string            `json:"workspace"`
+	Name            string            `json:"task"`
+	Agent           string            `json:"agent"`
+	Isolated        bool              `json:"isolated"`
+	Branch          string            `json:"branch,omitempty"`
+	Base            map[string]string `json:"base,omitempty"`
+	Dirs            []string          `json:"dirs"`
+	AgentSessionID  string            `json:"agent_session_id,omitempty"`
+	AgentTranscript string            `json:"agent_transcript,omitempty"`
+	Herdr           HerdrRef          `json:"herdr"`
+	CreatedAt       time.Time         `json:"created_at"`
+	UpdatedAt       time.Time         `json:"updated_at"`
 }
 
 // WorkspaceState is what multiroot remembers about an opened workspace.

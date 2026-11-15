@@ -185,13 +185,31 @@ func (m *Manager) reopenLaunch(t Task, w workspace.Workspace, fresh bool) (adapt
 		}
 	}
 	spec := adapter.Spec{TaskID: t.ID, Dirs: t.Dirs, Notes: notes, NotesText: string(notesText), Self: m.Self, StateDir: m.Store.Dir()}
+	var warning string
 	if t.AgentSessionID != "" && !fresh {
-		if launch, ok := a.Resume(t.AgentSessionID, spec); ok {
+		if transcriptGone(t.AgentTranscript) {
+			warning = fmt.Sprintf("session %s has nothing saved (no message was sent, or its transcript was removed); started a new agent", t.AgentSessionID)
+		} else if launch, ok := a.Resume(t.AgentSessionID, spec); ok {
 			return launch, ReopenResumed, nil
 		}
 	}
 	launch, err := a.Start(spec)
+	if warning != "" {
+		launch.Warnings = append(launch.Warnings, warning)
+	}
 	return launch, ReopenStarted, err
+}
+
+// transcriptGone reports whether the agent never saved the session or
+// removed it since: Claude reports a session id before its first message
+// writes the transcript, and resuming it then fails. Only a missing file
+// counts; any other error leaves the resume to the agent.
+func transcriptGone(path string) bool {
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return errors.Is(err, os.ErrNotExist)
 }
 
 // reopenInNewTab runs the agent in a new tab and stores its ids. The tab is

@@ -192,3 +192,73 @@ func TestHookRelaunch_NeedsExactlyOneTaskID(t *testing.T) {
 		t.Errorf("execAgent called %d times, want none", len(*calls))
 	}
 }
+
+// setTranscript stores a transcript path on the task relaunchEnv seeded.
+func setTranscript(t *testing.T, path string) {
+	t.Helper()
+	store := task.NewStore(testEnv{state: os.Getenv("XDG_STATE_HOME")}.stateDir())
+	err := store.Update(func(st *task.State) error {
+		st.Tasks[0].AgentTranscript = path
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readHookLog(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(testEnv{state: os.Getenv("XDG_STATE_HOME")}.stateDir(), "hook.log"))
+	if err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestHookRelaunch_StartsFreshAgent_WhenTranscriptIsGone(t *testing.T) {
+	relaunchEnv(t, "sess-1", "")
+	setTranscript(t, filepath.Join(t.TempDir(), "gone", "sess-1.jsonl"))
+	calls := captureExec(t)
+
+	if _, _, err := runMultiroot(t, "hook", "relaunch", "aaaa1111"); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(*calls) != 1 {
+		t.Fatalf("execAgent calls = %d, want 1", len(*calls))
+	}
+	argv := (*calls)[0].argv
+	if len(argv) == 0 || argv[0] != "claude" || slices.Contains(argv, "--resume") {
+		t.Errorf("argv = %q, want the claude start command without --resume", argv)
+	}
+	var logged []string
+	for line := range strings.SplitSeq(readHookLog(t), "\n") {
+		if strings.Contains(line, "aaaa1111") && strings.Contains(line, "sess-1") && strings.Contains(line, "started a new agent") {
+			logged = append(logged, line)
+		}
+	}
+	if len(logged) != 1 {
+		t.Errorf("hook.log = %q, want one line naming aaaa1111 and sess-1 and saying a new agent was started", readHookLog(t))
+	}
+}
+
+func TestHookRelaunch_ExecsResumeAndLogsNothing_WhenTranscriptExists(t *testing.T) {
+	relaunchEnv(t, "sess-1", "")
+	transcript := filepath.Join(t.TempDir(), "sess-1.jsonl")
+	if err := os.WriteFile(transcript, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setTranscript(t, transcript)
+	calls := captureExec(t)
+
+	if _, _, err := runMultiroot(t, "hook", "relaunch", "aaaa1111"); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(*calls) != 1 || !slices.Contains((*calls)[0].argv, "--resume") {
+		t.Fatalf("execAgent calls = %+v, want one with --resume", *calls)
+	}
+	if log := readHookLog(t); log != "" {
+		t.Errorf("hook.log = %q, want it empty", log)
+	}
+}

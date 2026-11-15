@@ -154,6 +154,10 @@ Limits:
   nothing, always succeeds, and logs problems to `hook.log` in multiroot's state
   directory (`$XDG_STATE_HOME/herdr/plugins/multiroot`), which is emptied once it
   passes 1 MiB.
+- A conversation is resumed only while its transcript exists. Claude saves one
+  once you send the first message and deletes old ones (`cleanupPeriodDays`,
+  30 days by default); a task without one starts a new agent, with a warning
+  (in `hook.log` after a herdr restart).
 - Codex is given its hook only on 0.167 or newer. On an older one the task
   starts with a warning, and reopening it starts a new agent. The hook relies on
   Codex internals; if a newer Codex asks you to review the hook, it changed them.

@@ -12,10 +12,11 @@ import (
 // Relaunch is the agent command of a task: run Argv in Dir with Env added
 // to the caller's environment.
 type Relaunch struct {
-	Dir    string
-	Argv   []string
-	Env    []string
-	Action ReopenAction
+	Dir      string
+	Argv     []string
+	Env      []string
+	Action   ReopenAction
+	Warnings []string
 }
 
 // Relaunch works out, at launch time, how to bring back the agent of task
@@ -48,7 +49,7 @@ func (m *Manager) Relaunch(_ context.Context, taskID string, fresh bool) (Relaun
 	if err := writeLaunchFiles(launch.Files); err != nil {
 		return Relaunch{}, err
 	}
-	return Relaunch{Dir: t.Dirs[0], Argv: launch.Argv, Env: taskEnv(t, w, launch), Action: action}, nil
+	return Relaunch{Dir: t.Dirs[0], Argv: launch.Argv, Env: taskEnv(t, w, launch), Action: action, Warnings: launch.Warnings}, nil
 }
 
 func checkWorktrees(t Task) error {

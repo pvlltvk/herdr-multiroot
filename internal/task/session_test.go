@@ -283,3 +283,53 @@ func TestRecordSession_Ignores_WhenIDIsNotAnAgentSessionID(t *testing.T) {
 		})
 	}
 }
+
+func TestRecordSession_StoresTranscript_WhenReportMatchesTask(t *testing.T) {
+	m, store, task := sessionFixture(t)
+
+	if err := m.RecordSession(context.Background(), reportFor(task)); err != nil {
+		t.Fatal(err)
+	}
+
+	got := storedTask(t, store, task.ID)
+	if got.AgentTranscript != "/home/u/.claude/projects/x/sess-new.jsonl" {
+		t.Fatalf("AgentTranscript = %q, want the reported transcript", got.AgentTranscript)
+	}
+}
+
+func TestRecordSession_ReplacesEarlierTranscript_WhenReportedAgain(t *testing.T) {
+	m, store, task := sessionFixture(t)
+	r := reportFor(task)
+	r.SessionID, r.Transcript = "sess-first", "/home/u/.claude/projects/x/sess-first.jsonl"
+	if err := m.RecordSession(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+	r.SessionID, r.Transcript = "sess-second", "/home/u/.claude/projects/x/sess-second.jsonl"
+	if err := m.RecordSession(context.Background(), r); err != nil {
+		t.Fatal(err)
+	}
+
+	got := storedTask(t, store, task.ID)
+	if got.AgentSessionID != "sess-second" || got.AgentTranscript != "/home/u/.claude/projects/x/sess-second.jsonl" {
+		t.Fatalf("session = %q, transcript = %q, want the second report's pair", got.AgentSessionID, got.AgentTranscript)
+	}
+}
+
+func TestRecordSession_KeepsEarlierPair_WhenLaterReportIsIgnored(t *testing.T) {
+	m, store, task := sessionFixture(t)
+	if err := m.RecordSession(context.Background(), reportFor(task)); err != nil {
+		t.Fatal(err)
+	}
+	r := reportFor(task)
+	r.SessionID, r.PaneID = "sess-stale", "w1:p9"
+
+	err := m.RecordSession(context.Background(), r)
+
+	if !errors.Is(err, ErrSessionIgnored) {
+		t.Fatalf("err = %v, want ErrSessionIgnored", err)
+	}
+	got := storedTask(t, store, task.ID)
+	if got.AgentSessionID != "sess-new" || got.AgentTranscript != "/home/u/.claude/projects/x/sess-new.jsonl" {
+		t.Fatalf("session = %q, transcript = %q, want the first report's pair", got.AgentSessionID, got.AgentTranscript)
+	}
+}

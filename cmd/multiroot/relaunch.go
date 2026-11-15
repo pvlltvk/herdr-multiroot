@@ -52,6 +52,7 @@ func newRelaunchCmd() *cobra.Command {
 			if err != nil {
 				return fmt.Errorf("relaunch task %s: %w", args[0], err)
 			}
+			logRelaunchWarnings(m.Store.Dir(), args[0], r.Warnings)
 			if err := execAgent(r.Dir, r.Argv, mergeEnv(os.Environ(), r.Env)); err != nil {
 				return fmt.Errorf("relaunch task %s: run %s: %w", args[0], r.Argv[0], err)
 			}
@@ -60,6 +61,22 @@ func newRelaunchCmd() *cobra.Command {
 	}
 	cmd.Flags().BoolVar(&fresh, "fresh", false, "start a new conversation even when a session is stored")
 	return cmd
+}
+
+// logRelaunchWarnings keeps the warnings in hook.log: after a herdr restart
+// no one sees this pane before the agent takes it over.
+func logRelaunchWarnings(stateDir, taskID string, warnings []string) {
+	if len(warnings) == 0 {
+		return
+	}
+	log, err := openHookLog(stateDir)
+	if err != nil {
+		return
+	}
+	defer func() { _ = log.Close() }()
+	for _, w := range warnings {
+		logHookf(log, "relaunch %s: %s", taskID, w)
+	}
 }
 
 // mergeEnv is base with the variables in add set, each key once, the last

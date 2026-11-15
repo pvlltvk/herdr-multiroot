@@ -47,7 +47,9 @@ for a in "$@"; do
 done
 if [ -n "$settings" ]; then
   hook=$(sed -n 's/.*"command": *"\(.*\)".*/\1/p' "$settings")
-  printf '{"session_id":"%s","cwd":"%s","transcript_path":"/tmp/fake-transcript.jsonl","hook_event_name":"SessionStart","source":"startup"}' "$session" "$(pwd)" | sh -c "$hook"
+  transcript="$HOME/transcripts/$session.jsonl"
+  mkdir -p "$HOME/transcripts" && : >> "$transcript"
+  printf '{"session_id":"%s","cwd":"%s","transcript_path":"%s","hook_event_name":"SessionStart","source":"startup"}' "$session" "$(pwd)" "$transcript" | sh -c "$hook"
 fi
 echo "fake claude ready"
 while :; do sleep 1; done
@@ -81,7 +83,9 @@ for a in "$@"; do
 done
 if [ -n "$hooks" ]; then
   hook=$(printf '%s' "$hooks" | sed -n 's/.*command="\([^"]*\)".*/\1/p')
-  printf '{"session_id":"%s","cwd":"%s","transcript_path":"/tmp/fake-transcript.jsonl","hook_event_name":"SessionStart","source":"startup"}' "$session" "$dir" | sh -c "$hook"
+  transcript="$HOME/transcripts/$session.jsonl"
+  mkdir -p "$HOME/transcripts" && : >> "$transcript"
+  printf '{"session_id":"%s","cwd":"%s","transcript_path":"%s","hook_event_name":"SessionStart","source":"startup"}' "$session" "$dir" "$transcript" | sh -c "$hook"
 fi
 echo "fake codex ready"
 while :; do sleep 1; done

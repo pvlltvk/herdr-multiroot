@@ -991,3 +991,103 @@ func TestReopen_RegistersNothing_WhenNotAResumedClosedTask(t *testing.T) {
 		})
 	}
 }
+
+// withTranscript stores a session transcript path on the seeded task and
+// returns it.
+func (e *reopenEnv) withTranscript(t *testing.T, path string) {
+	t.Helper()
+	e.task.AgentTranscript = path
+	if err := e.store.Update(func(st *State) error { st.Tasks[0] = e.task; return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func existingTranscript(t *testing.T) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "sess-aaaa1111.jsonl")
+	if err := os.WriteFile(path, []byte("{}\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+func missingTranscript(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "gone", "sess-aaaa1111.jsonl")
+}
+
+func assertOneNewAgentWarning(t *testing.T, warnings []string) {
+	t.Helper()
+	if len(warnings) != 1 || !strings.Contains(warnings[0], "sess-aaaa1111") || !strings.Contains(warnings[0], "started a new agent") {
+		t.Fatalf("Warnings = %q, want one naming sess-aaaa1111 and saying a new agent was started", warnings)
+	}
+}
+
+func TestReopen_StartsNewAgentWithWarning_WhenTranscriptIsGone(t *testing.T) {
+	for _, status := range []string{StatusClosed, StatusStopped} {
+		t.Run(status, func(t *testing.T) {
+			e := newReopenEnv(t, status)
+			e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}}
+			e.withTranscript(t, missingTranscript(t))
+
+			res, err := e.reopen(ReopenOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if res.Action != ReopenStarted {
+				t.Fatalf("Action = %q, want %q", res.Action, ReopenStarted)
+			}
+			assertOneNewAgentWarning(t, res.Warnings)
+			if len(e.ad.resumed) != 0 {
+				t.Fatalf("resumed = %q, want Resume not tried", e.ad.resumed)
+			}
+			if got := reportAgentCalls(e.f); len(got) != 0 {
+				t.Fatalf("report-agent calls = %q, want none for a started agent", got)
+			}
+		})
+	}
+}
+
+func TestReopen_Resumes_WhenTranscriptExists(t *testing.T) {
+	for _, status := range []string{StatusClosed, StatusStopped} {
+		t.Run(status, func(t *testing.T) {
+			e := newReopenEnv(t, status)
+			e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}}
+			e.withTranscript(t, existingTranscript(t))
+
+			res, err := e.reopen(ReopenOpts{})
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if res.Action != ReopenResumed {
+				t.Fatalf("Action = %q, want %q", res.Action, ReopenResumed)
+			}
+			if len(res.Warnings) != 0 {
+				t.Fatalf("Warnings = %q, want none", res.Warnings)
+			}
+			if len(e.ad.resumed) == 0 || slices.ContainsFunc(e.ad.resumed, func(id string) bool { return id != "sess-aaaa1111" }) {
+				t.Fatalf("resumed = %q, want only sess-aaaa1111", e.ad.resumed)
+			}
+		})
+	}
+}
+
+func TestReopen_StartsFreshWithoutWarning_WhenFreshAndTranscriptIsGone(t *testing.T) {
+	e := newReopenEnv(t, StatusClosed)
+	e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}}
+	e.withTranscript(t, missingTranscript(t))
+
+	res, err := e.reopen(ReopenOpts{Fresh: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if res.Action != ReopenStarted {
+		t.Fatalf("Action = %q, want %q", res.Action, ReopenStarted)
+	}
+	if len(res.Warnings) != 0 {
+		t.Fatalf("Warnings = %q, want none for a fresh start", res.Warnings)
+	}
+}

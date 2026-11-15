@@ -197,3 +197,76 @@ func TestRelaunch_Fails_WhenTaskCannotBeLaunched(t *testing.T) {
 		})
 	}
 }
+
+func TestRelaunch_StartsFreshAgent_WhenTranscriptIsGone(t *testing.T) {
+	e := newReopenEnv(t, StatusClosed)
+	e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}}
+	e.ad.launch.Env = []string{"ADAPTER_ONE=1"}
+	e.withTranscript(t, missingTranscript(t))
+
+	got, err := e.relaunch(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Action != ReopenStarted {
+		t.Fatalf("Action = %q, want %q", got.Action, ReopenStarted)
+	}
+	if !reflect.DeepEqual(got.Argv, e.ad.launch.Argv) {
+		t.Fatalf("Argv = %q, want the start command %q", got.Argv, e.ad.launch.Argv)
+	}
+	if !reflect.DeepEqual(got.Env, []string{"MULTIROOT_TASK_ID=aaaa1111", "A=1", "B=2", "ADAPTER_ONE=1"}) {
+		t.Fatalf("Env = %q, want the start launch's env", got.Env)
+	}
+	assertOneNewAgentWarning(t, got.Warnings)
+	if len(e.ad.resumed) != 0 {
+		t.Fatalf("resumed = %q, want Resume not tried", e.ad.resumed)
+	}
+}
+
+func TestRelaunch_ResumesWithoutWarning_WhenTranscriptExists(t *testing.T) {
+	e := newReopenEnv(t, StatusClosed)
+	e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}}
+	e.withTranscript(t, existingTranscript(t))
+
+	got, err := e.relaunch(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Action != ReopenResumed || !reflect.DeepEqual(got.Argv, e.ad.resume.Argv) {
+		t.Fatalf("Relaunch = %+v, want the resume command", got)
+	}
+	if len(got.Warnings) != 0 {
+		t.Fatalf("Warnings = %q, want none", got.Warnings)
+	}
+}
+
+func TestRelaunch_Resumes_WhenNoTranscriptStored(t *testing.T) {
+	e := newReopenEnv(t, StatusClosed)
+	e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}}
+
+	got, err := e.relaunch(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Action != ReopenResumed || len(got.Warnings) != 0 {
+		t.Fatalf("Action = %q, Warnings = %q, want a resume without warnings", got.Action, got.Warnings)
+	}
+}
+
+func TestRelaunch_StartsWithoutWarning_WhenFreshAndTranscriptIsGone(t *testing.T) {
+	e := newReopenEnv(t, StatusClosed)
+	e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}}
+	e.withTranscript(t, missingTranscript(t))
+
+	got, err := e.relaunch(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got.Action != ReopenStarted || len(got.Warnings) != 0 {
+		t.Fatalf("Action = %q, Warnings = %q, want a start without warnings", got.Action, got.Warnings)
+	}
+}

@@ -60,6 +60,7 @@ func (m *Manager) RecordSession(_ context.Context, r SessionReport) error {
 			return fmt.Errorf("%w: session %s runs in %s, not in task %s/%s", ErrSessionIgnored, r.SessionID, r.Cwd, t.Workspace, t.Name)
 		}
 		t.AgentSessionID = r.SessionID
+		t.AgentTranscript = r.Transcript
 		t.UpdatedAt = m.now()
 		return nil
 	})
