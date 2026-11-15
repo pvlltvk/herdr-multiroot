@@ -18,6 +18,7 @@ vet:
 	go vet -tags integration ./...
 
 lint: vet
+	golangci-lint config verify
 	golangci-lint run --build-tags integration
 
 fmt:

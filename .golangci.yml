@@ -118,7 +118,8 @@ linters:
       min-complexity: 8
     exhaustive:
       default-signifies-exhaustive: true
-      ignore-constants: \.StateNormal$ # the form is still being filled in; Update handles the two states that end it
+      ignore-constants: # the form is still being filled in; Update handles the two states that end it
+        - \.StateNormal$
   exclusions:
     presets:
       - comments
