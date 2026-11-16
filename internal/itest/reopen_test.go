@@ -5,6 +5,7 @@ package itest
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"testing"
@@ -54,7 +55,18 @@ path = %q
 func (e *env) stopAgent(tk task.Task) {
 	e.t.Helper()
 	e.herdrCmd("pane", "send-keys", tk.Herdr.PaneID, "C-c")
-	eventually(e.t, 10*time.Second, "t1 to become stopped", func() bool { return e.statusOf("t1") == "stopped" })
+	if within(10*time.Second, func() bool { return e.statusOf("t1") == "stopped" }) {
+		return
+	}
+	ps, _ := exec.Command("ps", "-eo", "pid,ppid,pgid,tpgid,stat,etime,args").Output()
+	e.t.Fatalf("timed out waiting for t1 to become stopped (status %q)\n%s$ ps\n%s\nhook log:\n%s",
+		e.statusOf("t1"),
+		e.diagnose(
+			[]string{"agent", "list"},
+			[]string{"pane", "process-info", "--pane", tk.Herdr.PaneID},
+			[]string{"pane", "read", tk.Herdr.PaneID, "--source", "recent", "--lines", "20"},
+		),
+		ps, e.hookLog())
 }
 
 // relaunched waits for the fake claude to run again and returns what it

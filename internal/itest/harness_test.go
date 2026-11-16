@@ -316,13 +316,42 @@ func (e *env) herdrCmd(args ...string) []byte {
 // eventually polls cond until it returns true or the timeout passes.
 func eventually(t *testing.T, timeout time.Duration, what string, cond func() bool) {
 	t.Helper()
+	if !within(timeout, cond) {
+		t.Fatalf("timed out waiting for %s", what)
+	}
+}
+
+// within polls cond until it returns true or the timeout passes, and
+// reports whether it did.
+func within(timeout time.Duration, cond func() bool) bool {
 	deadline := time.Now().Add(timeout)
 	for !cond() {
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
+			return false
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+	return true
+}
+
+// diagnose returns the output of each herdr command, or its error, for a
+// failure message; it never fails the test itself.
+func (e *env) diagnose(cmds ...[]string) string {
+	var b strings.Builder
+	for _, args := range cmds {
+		fmt.Fprintf(&b, "$ herdr %s\n", strings.Join(args, " "))
+		out, err := envRunner{env: e.vars}.Run(context.Background(), args...)
+		if exitErr, ok := errors.AsType[*herdr.ExitError](err); ok {
+			fmt.Fprintf(&b, "error: %v\n%s\n", err, exitErr.Stderr)
+			continue
+		}
+		if err != nil {
+			fmt.Fprintf(&b, "error: %v\n", err)
+			continue
+		}
+		fmt.Fprintf(&b, "%s\n", out)
+	}
+	return b.String()
 }
 
 type envRunner struct{ env []string }
