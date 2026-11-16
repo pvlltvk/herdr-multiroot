@@ -64,8 +64,7 @@ func TestStatus(t *testing.T) {
 		t.Errorf("ls output lacks the task row:\n%s", text)
 	}
 
-	e.herdrCmd("pane", "send-keys", tk.Herdr.PaneID, "C-c")
-	eventually(t, 10*time.Second, "t1 to become stopped", func() bool { return e.statusOf("t1") == "stopped" })
+	e.stopAgent(tk)
 
 	e.herdrCmd("tab", "close", tk.Herdr.TabID)
 	eventually(t, 10*time.Second, "t1 to become closed", func() bool { return e.statusOf("t1") == "closed" })
