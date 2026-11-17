@@ -153,6 +153,15 @@ func newEnv(t *testing.T) *env {
 			t.Fatal(err)
 		}
 	}
+	// herdr fetches agent-detection manifests at startup, and applying one
+	// silently resets detection in panes: a fake agent that exits after that
+	// is never seen to exit, and herdr keeps listing it.
+	if err := os.MkdirAll(e.path("c", "herdr"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(e.path("c", "herdr", "config.toml"), []byte("[update]\nversion_check = false\nmanifest_check = false\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.WriteFile(filepath.Join(e.fakeBin, "claude"), []byte(fakeClaude), 0o755); err != nil {
 		t.Fatal(err)
 	}
