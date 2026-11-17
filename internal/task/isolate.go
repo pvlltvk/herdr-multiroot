@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
 	"github.com/pvlltvk/herdr-multiroot/internal/gitx"
@@ -71,6 +73,11 @@ func (m *Manager) planWorktrees(ctx context.Context, w workspace.Workspace, task
 		}
 		if exists {
 			return nil, fmt.Errorf("%s: branch %s already exists; delete it or use another task name", name, branch)
+		}
+		for _, line := range r.Setup {
+			if strings.ContainsRune(line, 0) {
+				return nil, fmt.Errorf("%s: setup line %q has a NUL character, which a shell cannot run; remove it from the workspace file", name, line)
+			}
 		}
 		path := filepath.Join(m.taskDir(w.Name, task), name)
 		if _, err := os.Lstat(path); err == nil {
@@ -287,14 +294,30 @@ func launchCommand(wts []worktree, agent []string) string {
 }
 
 // setupStep runs one setup line through mr_run. The pane command is typed
-// into the shell as one line, so a line with newlines is passed escaped and
-// printf restores it.
+// into the shell as one line, so a control character would act as a key: a
+// line with one is passed escaped and printf restores it. Each byte of a
+// control character is escaped on its own, since %b's octal escape makes one
+// byte and a C1 character takes two in UTF-8.
 func setupStep(line string) string {
-	if !strings.Contains(line, "\n") {
+	if !strings.ContainsFunc(line, unicode.IsControl) {
 		return "mr_run " + adapter.ShellJoin([]string{line})
 	}
-	escaped := strings.NewReplacer(`\`, `\\`, "\n", `\n`).Replace(line)
-	return `mr_run "$(printf '%b' ` + adapter.ShellJoin([]string{escaped}) + `)"`
+	var b strings.Builder
+	for i := 0; i < len(line); {
+		r, size := utf8.DecodeRuneInString(line[i:])
+		switch {
+		case r == '\\':
+			b.WriteString(`\\`)
+		case unicode.IsControl(r):
+			for _, c := range []byte(line[i : i+size]) {
+				fmt.Fprintf(&b, `\0%03o`, c)
+			}
+		default:
+			b.WriteString(line[i : i+size])
+		}
+		i += size
+	}
+	return `mr_run "$(printf '%b' ` + adapter.ShellJoin([]string{b.String()}) + `)"`
 }
 
 // uncommittedWarnings names the repos whose source checkouts have changes
