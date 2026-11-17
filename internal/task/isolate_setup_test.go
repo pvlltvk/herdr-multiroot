@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"unicode"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
 )
@@ -88,6 +90,75 @@ func TestStartIsolated_SetupKeepsEachLineWhole(t *testing.T) {
 	for _, want := range []string{"+ cd " + run.Dir + "\n", "+ echo a >> ../order # a comment ends with its line\n", "+ false\n"} {
 		if !strings.Contains(trace.String(), want) {
 			t.Errorf("trace = %q, want it to show %q", trace.String(), want)
+		}
+	}
+}
+
+func TestStartIsolated_SetupEscapesControlCharactersByteForByte(t *testing.T) {
+	ws := isolateWorkspace(false, initRepo(t, "api"))
+	controls := []string{"\t", "\r", "\x1b", "\x7f", "\u0085", "\\\t"}
+	var lines, want []string
+	for i, c := range controls {
+		content := "pre" + c + "post"
+		lines = append(lines, "printf '%s' '"+content+"' > ../out-"+strconv.Itoa(i))
+		want = append(want, content)
+	}
+	ws.Repos[0].Setup = lines
+	e := newIsolateEnv(t, ws)
+	marker := filepath.Join(t.TempDir(), "agent-ran")
+	e.ad.launch = adapter.Launch{Argv: []string{"touch", marker}}
+
+	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
+		t.Fatal(err)
+	}
+	cmd := paneCommand(t, e.herdr)
+	for _, r := range cmd {
+		if unicode.IsControl(r) {
+			t.Fatalf("pane command = %q, contains control character %U: herdr types it into the terminal", cmd, r)
+		}
+	}
+	run := exec.Command("sh", "-c", cmd)
+	run.Dir = e.worktree("t1", ws.Repos[0])
+	var trace strings.Builder
+	run.Stderr = &trace
+	if err := run.Run(); err != nil {
+		t.Fatalf("running the pane command: %v", err)
+	}
+	for i, w := range want {
+		got, err := os.ReadFile(filepath.Join(filepath.Dir(run.Dir), "out-"+strconv.Itoa(i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(got) != w {
+			t.Errorf("out-%d = %q, want %q", i, got, w)
+		}
+		if line := "+ " + lines[i] + "\n"; !strings.Contains(trace.String(), line) {
+			t.Errorf("trace = %q, want it to show %q", trace.String(), line)
+		}
+	}
+	if _, err := os.Stat(marker); err != nil {
+		t.Errorf("the agent did not run after the setup: %v", err)
+	}
+}
+
+func TestStartIsolated_SetupRefusesNUL(t *testing.T) {
+	ws := isolateWorkspace(false, initRepo(t, "api"))
+	ws.Repos[0].Setup = []string{"echo ok", "echo a\x00b"}
+	e := newIsolateEnv(t, ws)
+
+	_, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)})
+	if err == nil {
+		t.Fatal("Start succeeded with a NUL in a setup line")
+	}
+	for _, want := range []string{"api", "nul"} {
+		if !strings.Contains(strings.ToLower(err.Error()), want) {
+			t.Errorf("error = %q, want it to mention %q", err, want)
+		}
+	}
+	for _, c := range e.herdr.calls {
+		if len(c) >= 2 && c[0] == "pane" && c[1] == "run" {
+			t.Errorf("herdr calls = %q, want no pane run after a refused setup", e.herdr.calls)
+			break
 		}
 	}
 }
