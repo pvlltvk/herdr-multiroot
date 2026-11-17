@@ -59,14 +59,21 @@ func (e *env) stopAgent(tk task.Task) {
 		return
 	}
 	ps, _ := exec.Command("ps", "-eo", "pid,ppid,pgid,tpgid,stat,etime,args").Output()
-	e.t.Fatalf("timed out waiting for t1 to become stopped (status %q)\n%s$ ps\n%s\nhook log:\n%s",
+	serverLog, _ := os.ReadFile(e.path("c", "herdr", "herdr-server.log"))
+	var detected []string
+	for line := range strings.Lines(string(serverLog)) {
+		if strings.Contains(line, "agent changed") {
+			detected = append(detected, line)
+		}
+	}
+	e.t.Fatalf("timed out waiting for t1 to become stopped (status %q)\n%s$ ps\n%s\nhook log:\n%s\nherdr's agent detection:\n%s",
 		e.statusOf("t1"),
 		e.diagnose(
 			[]string{"agent", "list"},
 			[]string{"pane", "process-info", "--pane", tk.Herdr.PaneID},
 			[]string{"pane", "read", tk.Herdr.PaneID, "--source", "recent", "--lines", "20"},
 		),
-		ps, e.hookLog())
+		ps, e.hookLog(), strings.Join(detected, ""))
 }
 
 // relaunched waits for the fake claude to run again and returns what it
