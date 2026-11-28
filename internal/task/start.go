@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -163,14 +164,23 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 			t.Base[wt.name] = wt.base
 		}
 	}
-	if err := m.Herdr.RunInPane(ctx, t.Herdr.PaneID, launchCommand(wts, launch.Argv)); err != nil {
-		return StartResult{}, fail(m.closeAfter(ctx, t.Herdr.TabID, err))
-	}
+	// The pane runs hook relaunch, which finds the task in the state, so it is
+	// saved before anything is typed.
 	err = m.Store.Update(func(st *State) error {
 		st.Tasks = append(st.Tasks, t)
 		return nil
 	})
 	if err != nil {
+		return StartResult{}, fail(m.closeAfter(ctx, t.Herdr.TabID, err))
+	}
+	if err := m.Herdr.RunInPane(ctx, t.Herdr.PaneID, launchCommand(wts, m.relaunchArgv(id, false))); err != nil {
+		unsave := m.Store.Update(func(st *State) error {
+			st.Tasks = slices.DeleteFunc(st.Tasks, func(other Task) bool { return other.ID == id })
+			return nil
+		})
+		if unsave != nil {
+			err = errors.Join(err, fmt.Errorf("remove task from state: %w", unsave))
+		}
 		return StartResult{}, fail(m.closeAfter(ctx, t.Herdr.TabID, err))
 	}
 

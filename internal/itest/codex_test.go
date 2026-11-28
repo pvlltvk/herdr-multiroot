@@ -52,6 +52,13 @@ path = %q
 		t.Errorf("first codex args = %q, want -c hooks=…, --add-dir %s and no -C", first["arg"], web)
 	}
 
+	if c := first["cwd"]; len(c) != 1 || c[0] != api {
+		t.Errorf("first codex cwd = %q, want %q", c, api)
+	}
+	if !slices.Contains(first["env"], "MULTIROOT_TASK_ID="+tk.ID) {
+		t.Errorf("first codex env lacks MULTIROOT_TASK_ID=%s", tk.ID)
+	}
+
 	if err := os.Rename(out, out+".first"); err != nil {
 		t.Fatal(err)
 	}
