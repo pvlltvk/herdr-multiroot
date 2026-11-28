@@ -57,7 +57,7 @@ func (m *Manager) RecordSession(_ context.Context, r SessionReport) error {
 		case t.Herdr.PaneID != r.PaneID:
 			return fmt.Errorf("%w: task %s/%s is in pane %s, not %s", ErrSessionIgnored, t.Workspace, t.Name, t.Herdr.PaneID, r.PaneID)
 		case len(t.Dirs) == 0 || !samePath(t.Dirs[0], r.Cwd):
-			return fmt.Errorf("%w: session %s runs in %s, not in task %s/%s", ErrSessionIgnored, r.SessionID, r.Cwd, t.Workspace, t.Name)
+			return fmt.Errorf("%w: session %s runs in %q, not in task %s/%s", ErrSessionIgnored, r.SessionID, r.Cwd, t.Workspace, t.Name)
 		}
 		t.AgentSessionID = r.SessionID
 		t.AgentTranscript = r.Transcript

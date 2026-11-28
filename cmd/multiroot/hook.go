@@ -9,8 +9,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 
@@ -96,8 +99,8 @@ func spawnSessionWorker(ctx context.Context, agent string, stdin io.Reader, log 
 	// agent's first hook runs; in its own session, and with a context that
 	// is never cancelled, it outlives this hook.
 	worker := exec.CommandContext(context.WithoutCancel(ctx), self, "hook", "worker", //nolint:gosec // our own binary; payload values are argv words, no shell
-		"--agent", agent, "--task", taskID, "--pane", paneID, "--session", payload.SessionID,
-		"--cwd", payload.Cwd, "--transcript", payload.TranscriptPath)
+		"--agent="+agent, "--task="+taskID, "--pane="+paneID, "--session="+payload.SessionID,
+		"--cwd="+payload.Cwd, "--transcript="+payload.TranscriptPath)
 	worker.Stdout, worker.Stderr = log, log
 	worker.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if err := worker.Start(); err != nil {
@@ -170,5 +173,12 @@ func openHookLog(stateDir string) (*os.File, error) {
 }
 
 func logHookf(w io.Writer, format string, args ...any) {
-	_, _ = fmt.Fprintf(w, "%s %s\n", time.Now().UTC().Format(time.RFC3339), fmt.Sprintf(format, args...))
+	msg := fmt.Sprintf(format, args...)
+	// Values come from the agent's payload: a newline in one would start a
+	// line of its own.
+	if strings.ContainsFunc(msg, unicode.IsControl) {
+		q := strconv.Quote(msg)
+		msg = q[1 : len(q)-1]
+	}
+	_, _ = fmt.Fprintf(w, "%s %s\n", time.Now().UTC().Format(time.RFC3339), msg)
 }
