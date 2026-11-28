@@ -121,20 +121,20 @@ func (m *Manager) reopen(ctx context.Context, o ReopenOpts) (ReopenResult, error
 		return ReopenResult{}, fmt.Errorf("task %s: %w", name, err)
 	}
 	relaunch := m.relaunchArgv(t.ID, o.Fresh)
-	typed := relaunch
+	typed := adapter.ShellJoin(relaunch)
 	if live[0].Status == StatusStopped {
-		typed = append([]string{t.Dirs[0]}, relaunch...)
+		// The pane's shell may be elsewhere, and after a herdr restart it no
+		// longer has the tab's env; relaunch adds the env itself.
+		typed = adapter.ShellJoin([]string{"cd", t.Dirs[0]}) + " && " + typed
 	}
+	// Checked before anything changes, so a refusal leaves the task as it was.
 	if err := checkTyped(typed); err != nil {
 		return ReopenResult{}, fmt.Errorf("task %s: %w", name, err)
 	}
 
 	res := ReopenResult{Action: action, Warnings: launch.Warnings}
 	if live[0].Status == StatusStopped {
-		// The pane's shell may be elsewhere, and after a herdr restart it no
-		// longer has the tab's env; relaunch adds the env itself.
-		cmd := adapter.ShellJoin([]string{"cd", t.Dirs[0]}) + " && " + adapter.ShellJoin(relaunch)
-		if err := m.Herdr.RunInPane(ctx, t.Herdr.PaneID, cmd); err != nil {
+		if err := m.typeInPane(ctx, t.Herdr.PaneID, typed); err != nil {
 			return ReopenResult{}, err
 		}
 	} else {
@@ -159,14 +159,22 @@ func (m *Manager) reopen(ctx context.Context, o ReopenOpts) (ReopenResult, error
 	return res, nil
 }
 
-// checkTyped refuses words that would act as keys when typed into a pane.
-func checkTyped(words []string) error {
-	for _, w := range words {
-		if strings.ContainsFunc(w, unicode.IsControl) {
-			return fmt.Errorf("%q: %w", w, ErrControlCharacter)
-		}
+// checkTyped refuses text that would act as keys when typed into a pane.
+func checkTyped(text string) error {
+	if strings.ContainsFunc(text, unicode.IsControl) {
+		return fmt.Errorf("%q: %w", text, ErrControlCharacter)
 	}
 	return nil
+}
+
+// typeInPane types command into a pane. Every command typed goes through it,
+// as the last guard behind the checks each caller makes before it changes
+// anything.
+func (m *Manager) typeInPane(ctx context.Context, paneID, command string) error {
+	if err := checkTyped(command); err != nil {
+		return err
+	}
+	return m.Herdr.RunInPane(ctx, paneID, command)
 }
 
 func (m *Manager) reopenLaunch(t Task, w workspace.Workspace, fresh bool) (adapter.Launch, ReopenAction, error) {
@@ -224,7 +232,7 @@ func (m *Manager) reopenInNewTab(ctx context.Context, t Task, w workspace.Worksp
 	if err != nil {
 		return Task{}, err
 	}
-	if err := m.Herdr.RunInPane(ctx, tab.RootPane.ID, adapter.ShellJoin(argv)); err != nil {
+	if err := m.typeInPane(ctx, tab.RootPane.ID, adapter.ShellJoin(argv)); err != nil {
 		return Task{}, m.closeAfter(ctx, tab.Tab.ID, err)
 	}
 	t.Herdr = HerdrRef{WorkspaceID: wsID, TabID: tab.Tab.ID, PaneID: tab.RootPane.ID}

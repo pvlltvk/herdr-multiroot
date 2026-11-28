@@ -112,6 +112,10 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 	}
 
 	id := NewID()
+	typed := launchCommand(wts, m.relaunchArgv(id, false))
+	if err := checkTyped(typed); err != nil {
+		return StartResult{}, fmt.Errorf("task %s/%s: %w", w.Name, o.Task, err)
+	}
 	launch, err := a.Start(adapter.Spec{TaskID: id, Dirs: dirs, Notes: notes, NotesText: string(notesText), Self: m.Self, StateDir: m.Store.Dir()})
 	if err != nil {
 		return StartResult{}, err
@@ -173,7 +177,7 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 	if err != nil {
 		return StartResult{}, fail(m.closeAfter(ctx, t.Herdr.TabID, err))
 	}
-	if err := m.Herdr.RunInPane(ctx, t.Herdr.PaneID, launchCommand(wts, m.relaunchArgv(id, false))); err != nil {
+	if err := m.typeInPane(ctx, t.Herdr.PaneID, typed); err != nil {
 		unsave := m.Store.Update(func(st *State) error {
 			st.Tasks = slices.DeleteFunc(st.Tasks, func(other Task) bool { return other.ID == id })
 			return nil
