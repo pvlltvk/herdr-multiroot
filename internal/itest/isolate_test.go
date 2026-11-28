@@ -55,7 +55,7 @@ func TestIsolated(t *testing.T) {
 	// web's setup needs api's to have run, so the agent seeing done2 proves
 	// the order: api's setup, web's setup, then the agent.
 	e.writeWorkspace("shop", fmt.Sprintf(`name = "shop"
-env = { FAKE_CLAUDE_OUT = %q }
+env = { FOO = "bar baz", FAKE_CLAUDE_OUT = %q }
 
 [[repos]]
 path = %q
@@ -93,6 +93,11 @@ setup = ["test -f ../api/done1 && touch ../api/done2"]
 	tk := e.state().Find("shop", "t1")
 	if tk == nil || !tk.Isolated || tk.Branch != "multiroot/shop/t1" {
 		t.Fatalf("task = %+v, want isolated on multiroot/shop/t1", tk)
+	}
+	for _, kv := range []string{"MULTIROOT_TASK_ID=" + tk.ID, "CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1", "FOO=bar baz"} {
+		if !slices.Contains(got["env"], kv) {
+			t.Errorf("claude env lacks %q", kv)
+		}
 	}
 
 	e.git(wtWeb, "commit", "-q", "--allow-empty", "-m", "work")

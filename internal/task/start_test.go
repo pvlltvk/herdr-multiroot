@@ -61,6 +61,7 @@ func newStartManager(t *testing.T, f *fakeHerdr, ws workspace.Workspace, adapter
 	t.Helper()
 	m, store := newOpenManager(t, f, ws)
 	m.Now = func() time.Time { return startNow }
+	m.Self = "/opt/multiroot"
 	m.Adapters = map[string]adapter.Adapter{}
 	for _, a := range adapters {
 		m.Adapters[a.Name()] = a
@@ -229,7 +230,7 @@ func TestStart_RunsAgentInNewTab_WhenNoStoredWorkspaceID(t *testing.T) {
 			"--env", "MULTIROOT_TASK_ID=" + stored.ID, "--env", "A=1", "--env", "B=2",
 			"--env", "ADAPTER_ONE=1", "--env", "ADAPTER_TWO=2",
 		},
-		[]string{"pane", "run", "w1:p2", adapter.ShellJoin(fake.launch.Argv)},
+		[]string{"pane", "run", "w1:p2", relaunchCommand(stored.ID, false)},
 		[]string{"tab", "focus", "w1:t2"},
 	)
 
@@ -306,7 +307,7 @@ func TestStart_ReusesListedWorkspace_WhenStoredIDStillListed(t *testing.T) {
 			"tab", "create", "--workspace", "w1", "--cwd", "/src/shop", "--label", "t1", "--no-focus",
 			"--env", "MULTIROOT_TASK_ID=" + id, "--env", "A=1", "--env", "B=2",
 		},
-		[]string{"pane", "run", "w1:p2", adapter.ShellJoin(fake.launch.Argv)},
+		[]string{"pane", "run", "w1:p2", relaunchCommand(id, false)},
 	)
 }
 
@@ -337,8 +338,7 @@ func TestStart_SavesNothing_WhenTabCreateFails(t *testing.T) {
 func TestStart_ClosesTab_WhenPaneRunFails(t *testing.T) {
 	f := &fakeHerdr{handlers: startHandlers(t)}
 	f.handlers["pane run"] = failWith([]byte(`{"id":"cli:pane:run","error":{"code":"pane_not_found","message":"pane w1:p2 not found"}}`))
-	fake := newFakeAdapter("claude")
-	m, store := newStartManager(t, f, startWorkspace(), fake)
+	m, store := newStartManager(t, f, startWorkspace(), newFakeAdapter("claude"))
 	err := store.Update(func(st *State) error {
 		st.Workspaces["shop"] = WorkspaceState{HerdrWorkspaceID: "w1"}
 		return nil
@@ -355,7 +355,7 @@ func TestStart_ClosesTab_WhenPaneRunFails(t *testing.T) {
 	if n < 2 {
 		t.Fatalf("herdr calls = %q, want pane run followed by tab close", f.calls)
 	}
-	if !reflect.DeepEqual(f.calls[n-2], []string{"pane", "run", "w1:p2", adapter.ShellJoin(fake.launch.Argv)}) ||
+	if !reflect.DeepEqual(f.calls[n-2], []string{"pane", "run", "w1:p2", relaunchCommand(tabCreateTaskID(t, f), false)}) ||
 		!reflect.DeepEqual(f.calls[n-1], []string{"tab", "close", "w1:t2"}) {
 		t.Fatalf("last herdr calls = %q, want pane run then tab close w1:t2", f.calls[n-2:])
 	}
@@ -484,16 +484,25 @@ func TestStart_PassesNotesTextToCodexNotThePath(t *testing.T) {
 	)
 	m, _ := newStartManager(t, f, ws, codex)
 
-	if _, err := m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Agent: "codex"}); err != nil {
+	res, err := m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Agent: "codex"})
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	cmd := paneCommand(t, f)
+	if got, want := paneCommand(t, f), relaunchCommand(res.Task.ID, false); got != want {
+		t.Fatalf("pane command = %q, want %q", got, want)
+	}
+	// The agent's argv is worked out when the relaunch command runs.
+	rl, err := m.Relaunch(context.Background(), res.Task.ID, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := adapter.ShellJoin(rl.Argv)
 	if !strings.Contains(cmd, "developer_instructions") || !strings.Contains(cmd, `don\u0027t stop`) || !strings.Contains(cmd, "be terse") {
-		t.Fatalf("pane command = %q, want developer_instructions with the user's instructions and the notes text", cmd)
+		t.Fatalf("relaunch argv = %q, want developer_instructions with the user's instructions and the notes text", cmd)
 	}
 	if strings.Contains(cmd, notes) {
-		t.Fatalf("pane command = %q, want the notes text and not the path %q", cmd, notes)
+		t.Fatalf("relaunch argv = %q, want the notes text and not the path %q", cmd, notes)
 	}
 }
 

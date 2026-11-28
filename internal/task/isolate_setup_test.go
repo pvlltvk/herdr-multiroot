@@ -9,8 +9,6 @@ import (
 	"strings"
 	"testing"
 	"unicode"
-
-	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
 )
 
 // paneCommand returns the command the start typed into the task's pane.
@@ -31,14 +29,15 @@ func TestStartIsolated_SetupRunsInPaneBeforeAgent(t *testing.T) {
 	ws.Repos[0].Setup = []string{"echo a >> ../order", "false || echo a2 >> ../order"}
 	ws.Repos[2].Setup = []string{"test -f ../web/.git && echo c >> ../order"}
 	e := newIsolateEnv(t, ws)
-	e.ad.launch = adapter.Launch{Argv: []string{"cat", "../order"}}
+	stubSelf(t, e, "cat ../order")
 
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
+	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)})
+	if err != nil {
 		t.Fatal(err)
 	}
 	cmd := paneCommand(t, e.herdr)
-	if !strings.HasPrefix(cmd, "sh -c ") || !strings.HasSuffix(cmd, " && cat ../order") {
-		t.Fatalf("pane command = %q, want sh -c '<setup>' && <agent>", cmd)
+	if !strings.HasPrefix(cmd, "sh -c ") || !strings.HasSuffix(cmd, " && "+stubRelaunch(e, res.Task.ID)) {
+		t.Fatalf("pane command = %q, want sh -c '<setup>' && <relaunch>", cmd)
 	}
 
 	// Run it as the pane would: from the primary worktree.
@@ -64,7 +63,7 @@ func TestStartIsolated_SetupKeepsEachLineWhole(t *testing.T) {
 	}
 	e := newIsolateEnv(t, ws)
 	marker := filepath.Join(t.TempDir(), "agent-ran")
-	e.ad.launch = adapter.Launch{Argv: []string{"touch", marker}}
+	stubSelf(t, e, "touch "+marker)
 
 	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
@@ -106,7 +105,7 @@ func TestStartIsolated_SetupEscapesControlCharactersByteForByte(t *testing.T) {
 	ws.Repos[0].Setup = lines
 	e := newIsolateEnv(t, ws)
 	marker := filepath.Join(t.TempDir(), "agent-ran")
-	e.ad.launch = adapter.Launch{Argv: []string{"touch", marker}}
+	stubSelf(t, e, "touch "+marker)
 
 	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
@@ -167,7 +166,7 @@ func TestStartIsolated_SetupRunsWithoutPager(t *testing.T) {
 	ws := isolateWorkspace(false, initRepo(t, "api"))
 	ws.Repos[0].Setup = []string{`echo "setup: $PAGER $GIT_PAGER"`}
 	e := newIsolateEnv(t, ws)
-	e.ad.launch = adapter.Launch{Argv: []string{"printenv", "PAGER"}}
+	stubSelf(t, e, "printenv PAGER")
 
 	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
@@ -190,7 +189,7 @@ func TestStartIsolated_SetupFailureStopsAgent(t *testing.T) {
 	ws.Repos[0].Setup = []string{"false", "touch ran-after-failure"}
 	e := newIsolateEnv(t, ws)
 	marker := filepath.Join(t.TempDir(), "agent-ran")
-	e.ad.launch = adapter.Launch{Argv: []string{"touch", marker}}
+	stubSelf(t, e, "touch "+marker)
 
 	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
 		t.Fatal(err)
@@ -212,11 +211,12 @@ func TestStartIsolated_SetupFailureStopsAgent(t *testing.T) {
 
 func TestStartIsolated_SetupNoneRunsAgentOnly(t *testing.T) {
 	e := newIsolateEnv(t, isolateWorkspace(false, initRepo(t, "api")))
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)}); err != nil {
+	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := paneCommand(t, e.herdr), adapter.ShellJoin(e.ad.launch.Argv); got != want {
-		t.Errorf("pane command = %q, want just the agent %q", got, want)
+	if got, want := paneCommand(t, e.herdr), relaunchCommand(res.Task.ID, false); got != want {
+		t.Errorf("pane command = %q, want just the relaunch %q", got, want)
 	}
 }
 
@@ -224,11 +224,12 @@ func TestStart_SharedSetupIsNotRun(t *testing.T) {
 	ws := isolateWorkspace(false, initRepo(t, "api"))
 	ws.Repos[0].Setup = []string{"npm ci"}
 	e := newIsolateEnv(t, ws)
-	if _, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1"}); err != nil {
+	res, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if got, want := paneCommand(t, e.herdr), adapter.ShellJoin(e.ad.launch.Argv); got != want {
-		t.Errorf("shared task pane command = %q, want just the agent %q", got, want)
+	if got, want := paneCommand(t, e.herdr), relaunchCommand(res.Task.ID, false); got != want {
+		t.Errorf("shared task pane command = %q, want just the relaunch %q", got, want)
 	}
 }
 
