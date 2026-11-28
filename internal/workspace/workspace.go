@@ -6,10 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
+	"unicode"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/gitx"
 )
@@ -33,8 +36,17 @@ type Workspace struct {
 }
 
 var (
-	namePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
-	nonSlug     = regexp.MustCompile(`[^a-z0-9]+`)
+	namePattern   = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	nonSlug       = regexp.MustCompile(`[^a-z0-9]+`)
+	envKeyPattern = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
+)
+
+// reservedEnv are env keys a workspace cannot set: the task's tab passes the
+// workspace env to hook relaunch, which finds its state through them, and
+// HERDR_* would send herdr calls to another server.
+var (
+	reservedEnv       = []string{"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME"}
+	reservedEnvPrefix = []string{"HERDR_", "MULTIROOT_"}
 )
 
 // ValidName checks a workspace or task name.
@@ -109,13 +121,22 @@ func CheckRepo(ctx context.Context, r Repo) error {
 	return checkRepoDir(ctx, r)
 }
 
-// checkSyntax checks the repos without touching the filesystem: paths,
-// names, copy entries, and that no two repos share a name.
+// checkSyntax checks the workspace without touching the filesystem: notes,
+// env, the repos' paths, names, copy entries and setup lines, and that no two
+// repos share a name.
 func (w Workspace) checkSyntax() error {
+	if hasControl(w.Notes) {
+		return fmt.Errorf("workspace %s: notes %q has a control character", w.Name, w.Notes)
+	}
+	for _, k := range slices.Sorted(maps.Keys(w.Env)) {
+		if err := checkEnv(k, w.Env[k]); err != nil {
+			return fmt.Errorf("workspace %s: %w", w.Name, err)
+		}
+	}
 	seen := map[string]string{}
 	for _, r := range w.Repos {
 		if err := checkRepoSyntax(r); err != nil {
-			return err
+			return fmt.Errorf("workspace %s: %w", w.Name, err)
 		}
 		name := r.DirName()
 		if prev, ok := seen[name]; ok {
@@ -126,7 +147,45 @@ func (w Workspace) checkSyntax() error {
 	return nil
 }
 
+func checkEnv(k, v string) error {
+	if !envKeyPattern.MatchString(k) {
+		return fmt.Errorf("env key %q is not a valid name: use letters, digits and _, not starting with a digit", k)
+	}
+	if slices.Contains(reservedEnv, k) || slices.ContainsFunc(reservedEnvPrefix, func(p string) bool { return strings.HasPrefix(k, p) }) {
+		return fmt.Errorf("env key %q is reserved: multiroot and herdr set it for the task; use another name", k)
+	}
+	if strings.ContainsRune(v, 0) {
+		return fmt.Errorf("env %s: value %q has a NUL character", k, v)
+	}
+	return nil
+}
+
+func hasControl(s string) bool {
+	return strings.ContainsFunc(s, unicode.IsControl)
+}
+
 func checkRepoSyntax(r Repo) error {
+	if hasControl(r.Path) {
+		// The whole path is quoted too, but the element shows where it is.
+		for elem := range strings.SplitSeq(r.Path, "/") {
+			if hasControl(elem) {
+				return fmt.Errorf("repo path %q: %q has a control character", r.Path, elem)
+			}
+		}
+	}
+	if hasControl(r.Name) {
+		return fmt.Errorf("repo %s: name %q has a control character", r.Path, r.Name)
+	}
+	for _, c := range r.Copy {
+		if hasControl(c) {
+			return fmt.Errorf("repo %s: copy entry %q has a control character", r.Path, c)
+		}
+	}
+	for _, line := range r.Setup {
+		if strings.ContainsRune(line, 0) {
+			return fmt.Errorf("repo %s: setup line %q has a NUL character, which a shell cannot run", r.Path, line)
+		}
+	}
 	if !filepath.IsAbs(r.Path) && r.Path != "~" && !strings.HasPrefix(r.Path, "~/") {
 		return fmt.Errorf("repo path %q must be absolute or start with ~/", r.Path)
 	}
