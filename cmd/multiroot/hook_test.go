@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -314,5 +315,113 @@ esac
 	want := "pane report-agent " + hookPane + " --source multiroot --agent claude --state idle --seq "
 	if !strings.Contains(string(b), want) || !strings.Contains(string(b), "--agent-session-id sess-1 -- ") {
 		t.Errorf("herdr calls = %q, want report-agent for %s with session sess-1", b, hookPane)
+	}
+}
+
+var hookLogLine = regexp.MustCompile(`^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ `)
+
+func (f hookFixture) payloadWith(sessionID, cwd, transcript string) string {
+	b, _ := json.Marshal(map[string]any{
+		"session_id":      sessionID,
+		"transcript_path": transcript,
+		"cwd":             cwd,
+		"hook_event_name": "SessionStart",
+		"source":          "startup",
+	})
+	return string(b)
+}
+
+func assertEveryLineIsStamped(t *testing.T, log string) {
+	t.Helper()
+	for line := range strings.SplitSeq(strings.TrimSuffix(log, "\n"), "\n") {
+		if !hookLogLine.MatchString(line) {
+			t.Errorf("hook.log has line %q without a timestamp, want a payload value never to start a line", line)
+		}
+	}
+}
+
+func TestHookCmd_LogsOneLine_WhenCwdHasANewline(t *testing.T) {
+	f := newHookFixture(t)
+	forged := "/elsewhere\n2026-11-15T10:00:00Z claude: stored session forged for task " + hookTaskID
+
+	stdout, stderr, err := runHook(t, f.payloadWith("sess-1", forged, "/home/u/t.jsonl"), "claude-session")
+	assertSilentSuccess(t, stdout, stderr, err)
+
+	waitFor(t, "the worker to log its outcome", func() bool { return strings.HasSuffix(f.hookLog(), "\n") })
+	log := f.hookLog()
+	if n := strings.Count(log, "\n"); n != 1 {
+		t.Errorf("hook.log has %d lines, want 1: %q", n, log)
+	}
+	if !strings.Contains(log, `/elsewhere\n2026-11-15`) {
+		t.Errorf("hook.log = %q, want the cwd quoted with its newline escaped", log)
+	}
+	assertEveryLineIsStamped(t, log)
+}
+
+func TestHookCmd_LogsOnlyStampedLines_WhenTranscriptHasANewline(t *testing.T) {
+	f := newHookFixture(t)
+	delay := hookReportDelay
+	hookReportDelay = 0
+	t.Cleanup(func() { hookReportDelay = delay })
+	forged := "/home/u/t.jsonl\n2026-11-15T10:00:00Z claude: registered forged"
+
+	stdout, stderr, err := runHook(t, f.payloadWith("sess-1", f.primary, forged), "claude-session")
+	assertSilentSuccess(t, stdout, stderr, err)
+
+	waitFor(t, "the worker to store the session", func() bool { return f.sessionID(t) == "sess-1" })
+	waitFor(t, "the worker to finish logging", func() bool {
+		return strings.Contains(f.hookLog(), "resume not registered") || strings.Contains(f.hookLog(), " registered ")
+	})
+	log := f.hookLog()
+	assertEveryLineIsStamped(t, log)
+	if strings.Contains(log, "\nclaude: registered forged") || strings.Contains(log, "Z claude: registered forged") {
+		t.Errorf("hook.log = %q, want the forged line absent or quoted into its own line", log)
+	}
+}
+
+func TestHookCmd_PassesEveryValueAsOneFlagEqualsWord_WhenSpawningTheWorker(t *testing.T) {
+	f := newHookFixture(t)
+	argvPath := filepath.Join(t.TempDir(), "argv.json")
+	t.Setenv(argvEnv, argvPath)
+	cwd, transcript := "-x", "-y/t.jsonl"
+
+	stdout, stderr, err := runHook(t, f.payloadWith("sess-1", cwd, transcript), "claude-session")
+	assertSilentSuccess(t, stdout, stderr, err)
+
+	var got []string
+	waitFor(t, "the worker to record its argv", func() bool {
+		b, err := os.ReadFile(argvPath)
+		return err == nil && json.Unmarshal(b, &got) == nil
+	})
+	want := []string{
+		"--agent=claude", "--task=" + hookTaskID, "--pane=" + hookPane,
+		"--session=sess-1", "--cwd=" + cwd, "--transcript=" + transcript,
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("worker argv = %q, want %q", got, want)
+	}
+	waitFor(t, "the worker to log its outcome", func() bool { return strings.HasSuffix(f.hookLog(), "\n") })
+	if log := f.hookLog(); !strings.Contains(log, "-x") || strings.Contains(log, "unknown") {
+		t.Errorf("hook.log = %q, want the worker to take -x as the cwd value", log)
+	}
+}
+
+func TestHookWorker_AcceptsFlagEqualsValue_AndQuotesPayloadValues(t *testing.T) {
+	newHookFixture(t)
+	delay := hookReportDelay
+	hookReportDelay = 0
+	t.Cleanup(func() { hookReportDelay = delay })
+
+	out, _, err := runHook(t, "", "worker", "--agent=claude", "--task="+hookTaskID, "--pane="+hookPane,
+		"--session=sess-1", "--cwd=/elsewhere\nforged", "--transcript=/home/u/t.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if n := strings.Count(out, "\n"); n != 1 {
+		t.Errorf("worker log has %d lines, want 1: %q", n, out)
+	}
+	if !strings.Contains(out, `/elsewhere\nforged`) {
+		t.Errorf("worker log = %q, want the cwd quoted with its newline escaped", out)
 	}
 }
