@@ -76,6 +76,11 @@ func (s *Store) load(name string) (Workspace, error) {
 	}
 	if w.Name == "" {
 		w.Name = name
+	} else if err := ValidName(w.Name); err != nil {
+		return Workspace{}, fmt.Errorf("%s: %w", s.path(name), err)
+	}
+	if w.Name != name {
+		return Workspace{}, fmt.Errorf("%s: name %q must be the file name without .toml (%q)", s.path(name), w.Name, name)
 	}
 	if len(w.Repos) == 0 {
 		return Workspace{}, fmt.Errorf("%s: no repos", s.path(name))
