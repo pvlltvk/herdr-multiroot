@@ -101,6 +101,11 @@ multiroot reopen shop fix-auth      # brings a closed or stopped task back; --fr
 multiroot finish shop fix-auth      # closes the tab; --force if the agent is busy
 ```
 
+`start` types one command into the new tab's shell: `multiroot hook relaunch
+<task>`, after the `setup` commands of an isolated task. It works out the agent's
+command and runs it, as reopen and a herdr restart do, so repo paths, notes and
+the workspace env stay out of your shell history.
+
 `multiroot open shop` opens the workspace in herdr (with a `home` tab in the primary
 repo) without starting a task. Switch between agents with herdr's sidebar and
 agent list.
@@ -160,14 +165,16 @@ Limits:
   (in `hook.log` after a herdr restart).
 - Codex is given its hook only on 0.167 or newer. On an older one the task
   starts with a warning, and reopening it starts a new agent. The hook relies on
-  Codex internals; if a newer Codex asks you to review the hook, it changed them.
+  Codex internals; if a newer Codex asks you to review multiroot's hook, it
+  changed them. A review prompt for herdr's Codex integration is a different
+  matter (see "herdr integrations").
 - A resumed Codex keeps the workspace notes it started with; notes edited later
   reach it only with a fresh agent.
-- Codex 0.169 runs its hook with your next message, not when it opens. A Codex
+- Codex 0.169 and newer (checked up to 0.172) run its hook with your next message, not when it opens. A Codex
   task reopened in a new tab is registered at once; one reopened in its own
   pane is relaunched after a herdr restart only once you have sent a message.
   `Enter` reopens it either way.
-- Codex 0.169 says it is "running without the shared background server" when
+- Codex 0.169 and newer say "Running without the shared background server" when
   given `-c` options, as every multiroot task is. That is expected.
 - herdr refuses a resume command with an apostrophe in it, so with multiroot
   installed under such a path tasks are not relaunched after a restart; `Enter`
@@ -196,6 +203,26 @@ setup = ["npm ci"]              # isolated tasks: run in the worktree with sh, b
 path = "~/code/shop-web"
 name = "web"                    # folder name; needed when basenames clash
 ```
+
+A workspace file is refused, when it is loaded, imported, added with `ws add` or
+saved from the form, if it has:
+
+- a control character (tab, newline, escape…) in a repo's `path`, `name` or
+  `copy` entries, or in `notes`;
+- NUL in a `setup` line or an env value (other control characters are fine
+  there: setup lines are typed escaped, so none acts as a key in the pane);
+- an env key that is not a plain name (letters, digits and `_`, not starting
+  with a digit), or one multiroot or herdr sets for a task: `HOME`,
+  `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `HERDR_*`, `MULTIROOT_*`;
+- a `name` other than the file's own (`shop.toml` is `shop`).
+
+The error names the workspace, the repo and the field.
+
+`env` can hold secrets. multiroot writes workspace files readable only by you
+(0600, in a 0700 directory when it creates one); a file you wrote yourself keeps
+its mode until multiroot next saves it. The values are also briefly visible to
+other users of the machine in the process list while herdr creates a task's tab
+(`herdr tab create --env`).
 
 Task state is kept in `$XDG_STATE_HOME/herdr/plugins/multiroot/state.json`.
 
@@ -242,12 +269,22 @@ make by hand in a shell shows at the next of these, or right away with
 
 ### herdr integrations
 
-herdr detects Claude Code and Codex from the screen. Its optional integrations
-(`herdr integration install claude|codex`) make status detection more reliable;
-herdr-multiroot does not install them. They also register a resume command;
-multiroot registers its own about a second later, which should win, so a
-restored task keeps its repos and env (not yet checked with the integrations
-installed).
+herdr detects Claude Code and Codex, and their status, from the screen, with or
+without its optional integrations (`herdr integration install claude|codex`).
+herdr-multiroot neither needs nor installs them, and works with them installed
+(checked with herdr 0.9.5, Claude integration v11, Codex integration v10 and
+Codex 0.172). Each integration adds one `SessionStart` hook that tells herdr the
+agent's session id, from which herdr can build a plain `<agent> --resume <id>`.
+multiroot keeps its own hook, which registers `multiroot hook relaunch <task>`
+instead: that brings back the task's repos, env and notes, and works on herdr
+0.9.1 too. herdr keeps both, the integration's session id and multiroot's resume
+command, so a restored task keeps its repos and env.
+
+Codex asks you to review a hook it has not trusted. After installing the Codex
+integration, run plain `codex` once and trust its hook; until then every
+multiroot Codex task stops at "Hooks need review" when it starts or is reopened
+(herdr shows it `blocked`). multiroot's own hook is trusted through its `-c`
+option and is never shown for review.
 
 ## Develop
 
@@ -259,7 +296,10 @@ make fmt           # gofumpt + goimports; CI runs make fmt-check tidy-check
 ```
 
 Integration tests start their own herdr server under `~/.cache/mrit-*` and a
-fake `claude`; they never touch your herdr session or agent configs.
+fake `claude`; they never touch your herdr session or agent configs. The test
+server runs with herdr's update and manifest checks off: applying a fetched
+agent-detection manifest resets herdr's detection, and a fake agent that exited
+after that stayed listed.
 
 Commands are typed into the tab's shell, quoted for POSIX shells and zsh; fish
 may hit quoting edge cases.
