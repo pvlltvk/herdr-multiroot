@@ -19,6 +19,10 @@ type badField struct {
 	field string
 	value string
 	build func(ok string) Workspace
+	// want replaces the quoted value as the third text the error must hold,
+	// and hidden is text it must not: a value that may be a secret.
+	want   string
+	hidden string
 }
 
 func (b badField) wantInError(t *testing.T, err error, where string) {
@@ -27,10 +31,17 @@ func (b badField) wantInError(t *testing.T, err error, where string) {
 		t.Fatalf("%s = nil, want an error naming %s with %q", where, b.field, b.value)
 	}
 	msg := strings.ToLower(err.Error())
-	for _, want := range []string{"shop", b.field, strings.ToLower(fmt.Sprintf("%q", b.value))} {
+	quoted := strings.ToLower(fmt.Sprintf("%q", b.value))
+	if b.want != "" {
+		quoted = strings.ToLower(b.want)
+	}
+	for _, want := range []string{"shop", b.field, quoted} {
 		if !strings.Contains(msg, want) {
 			t.Errorf("%s = %q, want it to contain %q", where, err, want)
 		}
+	}
+	if b.hidden != "" && strings.Contains(msg, strings.ToLower(b.hidden)) {
+		t.Errorf("%s = %q, want it not to contain %q", where, err, b.hidden)
 	}
 }
 
@@ -51,12 +62,22 @@ func envWith(k, v string) func(ok string) Workspace {
 func badFields(t *testing.T) []badField {
 	t.Helper()
 	list := []badField{
-		{"notes newline", "notes", "see\nthis", func(ok string) Workspace {
+		{name: "notes newline", field: "notes", value: "see\nthis", build: func(ok string) Workspace {
 			return Workspace{Name: "shop", Notes: "see\nthis", Repos: []Repo{{Path: ok}}}
 		}},
-		{"notes escape", "notes", "a\x1bb", func(ok string) Workspace {
+		{name: "notes escape", field: "notes", value: "a\x1bb", build: func(ok string) Workspace {
 			return Workspace{Name: "shop", Notes: "a\x1bb", Repos: []Repo{{Path: ok}}}
 		}},
+	}
+	for _, n := range []string{"notes.md", "./notes.md", "../notes.md", "docs/notes.md"} {
+		list = append(list, badField{name: "relative notes " + n, field: "notes", value: n, want: "notes", build: func(ok string) Workspace {
+			return Workspace{Name: "shop", Notes: n, Repos: []Repo{{Path: ok}}}
+		}})
+	}
+	for _, a := range []string{"cla\nude", "a\x1bb", "co\tdex", "x\x7f"} {
+		list = append(list, badField{name: fmt.Sprintf("default agent %q", a), field: "default_agent", value: a, want: "default_agent", build: func(ok string) Workspace {
+			return Workspace{Name: "shop", DefaultAgent: a, Repos: []Repo{{Path: ok}}}
+		}})
 	}
 	for _, c := range []struct{ name, s string }{
 		{"etx", "a\x03b"},
@@ -68,27 +89,33 @@ func badFields(t *testing.T) []badField {
 		{"c1 next line", "a\u0085b"},
 	} {
 		list = append(list,
-			badField{"repo name " + c.name, "name", c.s, repoWith(func(r *Repo) { r.Name = c.s })},
-			badField{"copy " + c.name, "copy", c.s, repoWith(func(r *Repo) { r.Copy = []string{c.s} })},
+			badField{name: "repo name " + c.name, field: "name", value: c.s, build: repoWith(func(r *Repo) { r.Name = c.s })},
+			badField{name: "copy " + c.name, field: "copy", value: c.s, build: repoWith(func(r *Repo) { r.Copy = []string{c.s} })},
 		)
 	}
 	for _, s := range []string{"a\x03b", "a\tb", "a\nb", "a\x7fb"} {
-		list = append(list, badField{fmt.Sprintf("path %q", s), "path", "ok" + s, func(ok string) Workspace {
+		list = append(list, badField{name: fmt.Sprintf("path %q", s), field: "path", value: "ok" + s, build: func(ok string) Workspace {
 			return Workspace{Name: "shop", Repos: []Repo{{Path: filepath.Join(filepath.Dir(ok), "ok"+s)}}}
 		}})
 	}
 	for _, k := range []string{"", "BAD KEY", "1ABC", "A-B", "A=B", "A\nB", "Ä", "A.B"} {
-		list = append(list, badField{fmt.Sprintf("env key %q", k), "env", k, envWith(k, "v")})
+		list = append(list, badField{name: fmt.Sprintf("env key %q", k), field: "env", value: k, build: envWith(k, "v")})
 	}
 	for _, k := range []string{
 		"HOME", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME",
 		"HERDR_SOCKET_PATH", "HERDR_ENV", "HERDR_", "MULTIROOT_TASK_ID", "MULTIROOT_",
 	} {
-		list = append(list, badField{"reserved env key " + k, "env", k, envWith(k, "v")})
+		list = append(list, badField{name: "reserved env key " + k, field: "env", value: k, build: envWith(k, "v")})
 	}
 	list = append(list,
-		badField{"env value NUL", "env", "a\x00b", envWith("TOKEN", "a\x00b")},
-		badField{"setup line NUL", "setup", "make\x00 deps", repoWith(func(r *Repo) { r.Setup = []string{"make\x00 deps"} })},
+		badField{
+			name: "env value NUL", field: "env", value: "s3cr3t-tok\x00en", want: "env TOKEN",
+			hidden: "s3cr3t-tok", build: envWith("TOKEN", "s3cr3t-tok\x00en"),
+		},
+		badField{
+			name: "setup line NUL", field: "setup", value: "make\x00 s3cr3t-deps", want: "line 2",
+			hidden: "s3cr3t-deps", build: repoWith(func(r *Repo) { r.Setup = []string{"true", "make\x00 s3cr3t-deps"} }),
+		},
 	)
 	return list
 }
