@@ -62,6 +62,8 @@ base=${TMPDIR:-/tmp}
 [ ${#base} -le 30 ] || base=/tmp
 tmp=$(mktemp -d "${base%/}/mrsmoke.XXXXXX")
 cleanup() {
+	# Go's module cache is read-only, and with --allow-go it lands under $tmp.
+	chmod -R u+w "$tmp" 2>/dev/null || true
 	rm -rf "$tmp"
 }
 trap cleanup EXIT
