@@ -1,8 +1,9 @@
 MULTIROOT_TEST_HERDR ?= $(shell mise which herdr 2>/dev/null || command -v herdr)
 RUN ?= .
 COVER ?=
+GOVULNCHECK_VERSION ?= v1.10.0
 
-.PHONY: build test integration vet lint fmt fmt-check tidy-check
+.PHONY: build test integration vet lint fmt fmt-check tidy-check vuln
 
 build:
 	go build -o bin/multiroot ./cmd/multiroot
@@ -29,3 +30,6 @@ fmt-check:
 
 tidy-check:
 	go mod tidy -diff
+
+vuln:
+	go run golang.org/x/vuln/cmd/govulncheck@$(GOVULNCHECK_VERSION) ./...
