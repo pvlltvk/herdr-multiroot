@@ -71,6 +71,25 @@ func TestDisplayPath(t *testing.T) {
 	}
 }
 
+func TestDisplayPathHomeBehindSymlink(t *testing.T) {
+	target := t.TempDir()
+	link := filepath.Join(t.TempDir(), "home")
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct{ in, want string }{
+		{target, "~"},
+		{filepath.Join(target, "src", "api"), "~/src/api"},
+		{filepath.Join(link, "src", "api"), "~/src/api"},
+		{target + "x/src", target + "x/src"},
+	}
+	for _, tt := range tests {
+		if got := displayPath(tt.in, link); got != tt.want {
+			t.Errorf("displayPath(%q) = %q, want %q", tt.in, got, tt.want)
+		}
+	}
+}
+
 func completeTree(t *testing.T) (home string) {
 	t.Helper()
 	home = t.TempDir()

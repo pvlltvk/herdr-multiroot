@@ -68,13 +68,24 @@ func resolvePath(input, base, home string) string {
 	}
 }
 
-// displayPath writes an absolute path under home as ~/….
+// displayPath writes an absolute path under home as ~/…. Paths from git have
+// symlinks resolved, so a home behind a symlink (/home -> /var/home) is
+// matched by its resolved spelling too.
 func displayPath(abs, home string) string {
-	if abs == home {
-		return "~"
+	if home == "" {
+		return abs
 	}
-	if rel, ok := strings.CutPrefix(abs, home+string(filepath.Separator)); ok && home != "" {
-		return "~/" + rel
+	homes := []string{home}
+	if resolved, err := filepath.EvalSymlinks(home); err == nil && resolved != home {
+		homes = append(homes, resolved)
+	}
+	for _, h := range homes {
+		if abs == h {
+			return "~"
+		}
+		if rel, ok := strings.CutPrefix(abs, h+string(filepath.Separator)); ok {
+			return "~/" + rel
+		}
 	}
 	return abs
 }
