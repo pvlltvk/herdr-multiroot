@@ -7,14 +7,18 @@ primary repo with the other repos added to its context. herdr tracks every
 agent's status and lets you switch between them; herdr-multiroot adds the groups of repos
 and the task lifecycle.
 
-Status: early.
+Status: 0.x. Commands, the workspace file and the state format may still
+change between releases; [CHANGELOG.md](CHANGELOG.md) says what changed.
 
 ## Requirements
 
 - herdr 0.9.1 or newer; 0.9.2 or newer for agents to come back by themselves
   after a herdr restart
 - git 2.20 or newer
-- Go 1.27 to build (the toolchain directive fetches go1.27.3 automatically)
+- Linux or macOS, on amd64 or arm64, for the prebuilt binary, with `curl` or
+  `wget` and `sha256sum` or `shasum`
+- Go 1.27 only to build from source (the toolchain line in `go.mod` fetches
+  go1.27.4 automatically)
 - [Claude Code](https://claude.com/claude-code) (`claude`) or the
   [Codex CLI](https://github.com/openai/codex) (`codex`) on `PATH`; Codex tasks
   resume only on Codex 0.167 or newer
@@ -25,17 +29,38 @@ Status: early.
 ## Install
 
 ```sh
+herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.0
+```
+
+herdr fetches that tag and runs `scripts/build.sh`, which downloads the
+release's prebuilt `multiroot` for your OS and CPU, checks it against the
+release's `SHA256SUMS` and installs it as `bin/multiroot`. Go is not needed.
+
+To upgrade, run the same command with the new tag in `--ref`. `herdr plugin
+update` (herdr 0.9.4 and newer; 0.9.1 has none) fetches the ref you installed
+again, so it keeps a pinned install on the same tag.
+
+From source: a plain `herdr plugin install pvlltvk/herdr-multiroot` fetches
+`main`. Unless `main` is exactly at a release, the build runs `go build` and
+needs Go 1.27. Run the same command again to update it.
+
+For development, link a checkout instead. herdr never runs the build for a
+linked plugin, so run `make build` after each change:
+
+```sh
 git clone https://github.com/pvlltvk/herdr-multiroot.git
 cd herdr-multiroot
 make build                  # builds bin/multiroot
 herdr plugin link "$PWD"    # registers the plugin with herdr
 ```
 
-Once the repo is published, `herdr plugin install pvlltvk/herdr-multiroot` will do the same
-from GitHub.
+herdr does not replace a linked plugin with an install: run `herdr plugin
+unlink multiroot` before installing from GitHub.
 
-Put `bin/multiroot` on your `PATH` too (for example `ln -s "$PWD/bin/multiroot" ~/.local/bin/multiroot`)
-to use the CLI outside the popup.
+Put `bin/multiroot` on your `PATH` too, to use the CLI outside the popup.
+`herdr plugin list --json` shows the plugin's directory as `plugin_root`; link
+the binary from there (for a checkout, `ln -s "$PWD/bin/multiroot"
+~/.local/bin/multiroot`), and check the link again after an upgrade.
 
 Plugins cannot declare key bindings, so add one to `~/.config/herdr/config.toml`
 and reload herdr's config (`herdr server reload-config`):
@@ -283,9 +308,10 @@ herdr-multiroot neither needs nor installs them, and works with them installed
 Codex 0.172). Each integration adds one `SessionStart` hook that tells herdr the
 agent's session id, from which herdr can build a plain `<agent> --resume <id>`.
 multiroot keeps its own hook, which registers `multiroot hook relaunch <task>`
-instead: that brings back the task's repos, env and notes, and works on herdr
-0.9.1 too. herdr keeps both, the integration's session id and multiroot's resume
-command, so a restored task keeps its repos and env.
+instead: that brings back the task's repos, env and notes. On herdr 0.9.1 the
+hook only records the session, so that `reopen` can resume it. herdr keeps
+both, the integration's session id and multiroot's resume command, so a
+restored task keeps its repos and env.
 
 Codex asks you to review a hook it has not trusted. After installing the Codex
 integration, run plain `codex` once and trust its hook; until then every
@@ -293,12 +319,83 @@ multiroot Codex task stops at "Hooks need review" when it starts or is reopened
 (herdr shows it `blocked`). multiroot's own hook is trusted through its `-c`
 option and is never shown for review.
 
+## Uninstall
+
+Finish your tasks first (`multiroot ls`, then `multiroot finish <workspace>
+<task>`): finishing an isolated task removes its worktrees from git and
+deletes its branch when it has no new commits. Then:
+
+```sh
+herdr plugin uninstall multiroot    # or herdr plugin unlink multiroot for a checkout
+```
+
+herdr keeps the plugin's config and state directories, and does not know
+about multiroot's data directory. With the default XDG locations (use your
+`XDG_CONFIG_HOME`, `XDG_STATE_HOME` and `XDG_DATA_HOME` when they are set):
+
+| Directory | Holds |
+|-----------|-------|
+| `~/.config/herdr/plugins/config/multiroot` | `workspaces/*.toml`, your workspace files |
+| `~/.local/state/herdr/plugins/multiroot` | `state.json` (tasks), `hook.log`, `claude-hooks.json`, lock files |
+| `~/.local/share/herdr/plugins/multiroot` | `worktrees/`, isolated tasks' worktrees |
+
+Remove them with `rm -rf` once you no longer need the workspace files. If you
+removed `worktrees/` while tasks were still open, run `git worktree prune` in
+each repo. Task branches that finish kept (`git branch --list 'multiroot/*'`)
+and the backups of forced finishes (`git for-each-ref refs/multiroot-backup`)
+stay in your repos. Remove the key binding from
+`~/.config/herdr/config.toml` and the `PATH` link too.
+
+## Troubleshooting
+
+**The install fails because Go is missing.** The build found no prebuilt
+binary to use, and building from source needs Go 1.27. A plain install from
+`main` usually builds from source: install a release tag instead (`herdr
+plugin install pvlltvk/herdr-multiroot --ref v0.1.0`), or install Go.
+
+**The build fell back to Go, or failed, with a tag.** `build.sh` runs `go
+build` when the release for the manifest version is missing, when its
+`COMMIT` file names another commit than the one herdr fetched, when a
+download fails, when neither `curl` nor `wget` is installed, or on a platform
+without a prebuilt binary. It says why on stderr; without Go the install then
+fails. Fix the cause (often network access to github.com) and install again.
+
+**The install fails on a checksum.** The downloaded binary did not match the
+release's `SHA256SUMS`. The build stops, installs nothing and does not fall
+back to Go, since the download may have been tampered with. Do not work around
+it: report it (see [SECURITY.md](SECURITY.md)). The build also stops when
+neither `sha256sum` nor `shasum` is installed; install one and retry.
+
+**A task did not come back after a herdr restart, or reopened without its
+conversation.** Look in `hook.log` in the state directory
+(`~/.local/state/herdr/plugins/multiroot/hook.log`). Each line starts with a
+UTC time and says what the agent's session hook did: `stored session … for
+task …`, `registered <task> <pane> seq=<n>`, or `resume not registered:
+<reason>`; `relaunch <task>: …` lines are the warnings of a relaunch, such as
+a conversation whose transcript is gone. On herdr 0.9.1 every session ends
+with `resume not registered: herdr cannot relaunch agents before 0.9.2`; that
+is expected. The file is emptied once it passes 1 MiB. It holds task names,
+paths and session ids: remove anything private before you share it.
+
+**A Codex task stops at "Hooks need review".** If the hook under review is
+herdr's Codex integration, run plain `codex` once and trust it (see "herdr
+integrations"). If it runs `multiroot hook codex-session`, the Codex release
+changed the internals multiroot relies on: open an issue with your Codex
+version.
+
+**Tasks show in the wrong workspace or tab.** multiroot keeps one state for all
+herdr sessions, so use it in one session only (not with several `herdr
+--session` names). Run `multiroot` with the same `HOME` and `XDG_*` values as
+the herdr server too: a CLI with another `XDG_STATE_HOME` saves tasks the agent
+cannot find.
+
 ## Develop
 
 ```sh
 make test          # unit tests
-make integration   # against an isolated herdr server (needs herdr ≥ 0.9.2)
+make integration   # against an isolated herdr server (herdr ≥ 0.9.1; CI runs 0.9.1 and 0.9.5)
 make lint          # go vet + golangci-lint
+make vuln          # govulncheck
 make fmt           # gofumpt + goimports; CI runs make fmt-check tidy-check
 ```
 

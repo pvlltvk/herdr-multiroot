@@ -280,7 +280,15 @@ on = "workspace.focused"
 command = ["bin/multiroot", "plugin", "sidebar"]
 ```
 
-Build: `[[build]]` takes `command` (argv) and optional `platforms`; it runs only on `herdr plugin install` from GitHub, never on `herdr plugin link`, and gets no herdr env. `scripts/build.sh` downloads the release binary for the current OS/arch matching the manifest `version` into `bin/multiroot`, and falls back to `go build -o bin/multiroot ./cmd/multiroot` when Go is available. For local development (`plugin link`) the developer runs `make build`.
+Build: `[[build]]` takes `command` (argv) and optional `platforms`; it runs only on `herdr plugin install` from GitHub, in the fetched checkout, never on `herdr plugin link`, and gets no herdr env and no stdin. `scripts/build.sh` (POSIX `sh`) reads `version` from the manifest and maps `uname -s`/`uname -m` to `linux|darwin` and `amd64|arm64` (`x86_64` and `aarch64` included). On a supported platform with `curl` or `wget`, it fetches `COMMIT` from the GitHub release `v<version>`. Only when that equals `git rev-parse HEAD` does it download `multiroot_<os>_<arch>` and `SHA256SUMS` into a temp dir, check the binary with `sha256sum` or `shasum -a 256`, and move it to `bin/multiroot` (0755) once it matches. Matching on the commit rather than the version keeps an install from `main` between releases, which still carries the last release's version, from getting that release's binary instead of its own code.
+
+- A checksum mismatch, no line for the asset in `SHA256SUMS`, or neither checksum tool fails the install, leaves no `bin/multiroot` and does not fall back to `go build`: a bad checksum is a signal, not a hiccup.
+- A missing release, a different `COMMIT`, a failed download, neither `curl` nor `wget`, or an unsupported platform falls back to `go build -o bin/multiroot ./cmd/multiroot` (Go 1.27; the `toolchain` line fetches go1.27.4), saying why on stderr.
+- With no Go either, it fails with a message that a plain install needs Go 1.27 and that `herdr plugin install pvlltvk/herdr-multiroot --ref v<version>` gets a prebuilt binary.
+
+For local development (`plugin link`) the developer runs `make build`.
+
+Installs and upgrades: `herdr plugin install owner/repo [--ref REF]` fetches the default branch's HEAD or REF. `herdr plugin update` exists from herdr 0.9.4 and re-fetches the stored ref, so a `--ref v0.1.0` install stays on v0.1.0; 0.9.1 has no `update`. Upgrading a pinned install means installing again with the new tag. herdr refuses to replace a linked plugin with a GitHub install (`herdr plugin unlink multiroot` first), and `herdr plugin uninstall` keeps the plugin's config and state dirs.
 
 Keybinding: plugins cannot declare keys (a `[[keys.command]]` in the manifest is ignored); the README tells the user to add to `~/.config/herdr/config.toml` (verified: key → action → popup opens):
 
@@ -308,6 +316,19 @@ Facts the implementation relies on (verified on herdr 0.9.5):
 - Sidebar tokens: `herdr workspace report-metadata <id> --source <src> [--seq N] --token k=v | --clear-token k` and the same for `pane`; the id must come before the flags. Values over 80 characters are cut without an error. `herdr api snapshot` shows them as `workspaces[].tokens` and `panes[].tokens`. Tokens are gone after a server restart. herdr 0.9.1 has both commands.
 - Hooks: `[[startup]]` runs once after the server restored the session, also after a restart (not on `plugin link`). `[[events]]` hooks get `HERDR_PLUGIN_EVENT` (the event name), `HERDR_PLUGIN_EVENT_JSON` (`{"event":"workspace_focused","data":{...}}`) and `HERDR_WORKSPACE_ID`/`HERDR_TAB_ID`/`HERDR_PANE_ID` of the event; the startup hook gets `HERDR_PLUGIN_EVENT=startup` and the ids of the focused workspace. `workspace.focused` hooks ran for every explicit `workspace focus` a few hundred ms apart, but none for two focus changes made right after `multiroot open` (cause not known; the next hook catches up). An unknown event name links with a warning. Each run is listed by `herdr plugin log list --plugin multiroot`. Same on herdr 0.9.1.
 - herdr ≥ 0.9.5 has its own `herdr worktree create|open|list|remove`. It creates one herdr workspace per worktree of a single repo, which does not fit herdr-multiroot's model (one workspace for a group of repos, one tab per task), so herdr-multiroot keeps its own `git worktree` calls.
+
+### Releases
+
+A release is a tag `v<version>` on `main`, built and published by `.github/workflows/release.yml`. Its assets are an interface: every released tag's `build.sh` depends on them, so they never change.
+
+- `multiroot_<os>_<arch>` for `linux|darwin` × `amd64|arm64`: raw binaries, built with `CGO_ENABLED=0 go build -trimpath`;
+- `SHA256SUMS`, in `sha256sum` format, one line per binary;
+- `COMMIT`, the 40-hex SHA of the tagged commit (a trailing newline is allowed);
+- the tag format `v<version>`.
+
+The workflow refuses to build unless the tag equals `v` + the manifest `version` + `version` in `cmd/multiroot/root.go`, the tagged commit is on `main`, `CHANGELOG.md` has a section for that version, and unit tests and govulncheck pass. It publishes the release with that CHANGELOG section as its notes; only the publishing job can write to the repo. A smoke job then installs the tag with `herdr plugin install pvlltvk/herdr-multiroot --ref <tag> -y` on a clean HOME and XDG dirs, without Go, and checks that `bin/multiroot --version` prints the version: on ubuntu with herdr 0.9.1 and 0.9.5, and on macOS with 0.9.5.
+
+Cutting a release: a pull request that bumps `version` in `herdr-plugin.toml` and `cmd/multiroot/root.go` (a unit test keeps the two equal) and adds the version's section to `CHANGELOG.md`; once it is on `main`, push the tag `v<version>`.
 
 ## Agent adapters
 
@@ -384,7 +405,7 @@ The same binary is the CLI. Outside herdr it uses `herdr` from `PATH` (default s
 - Unit tests: `.code-workspace` parsing (comments, trailing commas, relative paths, `name`), slug and name validation, adapter command building (quoting, notes, env in resume argv), reconciliation against canned herdr JSON, worktree rollback logic with a fake git runner.
 - Integration tests behind a build tag: real git repos in a temp dir and a fully isolated herdr server (`XDG_CONFIG_HOME`/`XDG_STATE_HOME` set to a short temp dir, `herdr server` in the background, `[update] version_check = false` and `manifest_check = false` in its config), removed afterwards. herdr (0.9.1 and 0.9.5) fetches agent-detection manifests at startup, and applying one resets per-pane detection without a log line. An agent that exits between herdr's last probe and the reset (a window of up to ~0.3 s) is then never seen to exit: the probe after the reset finds no agent and, with no previous one, reports no change, so the pane stays listed for good. That made the stopped-task itests flake on CI (2026-11-18; mechanism and repro 2026-11-29). `herdr pane release-agent` and `server reload-agent-manifests` reset detection the same way. Keep the socket path short — herdr fails if it exceeds `sun_path`. Pass `--env XDG_CONFIG_HOME=…` etc. to created workspaces so panes get the real values back.
 - Clean `golangci-lint`.
-- README: install (`herdr plugin install` / `link`), keybinding snippet, optional herdr integrations, example workspace.
+- README: install (a release tag with `--ref`, upgrades, from source, `link`), uninstall, troubleshooting, keybinding snippet, optional herdr integrations, example workspace.
 
 ## Open items (verify during implementation)
 
