@@ -323,3 +323,29 @@ func TestStartIsolated_RollbackCreatesNothingWhenContextAlreadyDone(t *testing.T
 	r.assertNothingLeft(t)
 	r.herdr.assertCalls(t)
 }
+
+func TestStartIsolated_KeepsWorktreesWhenTypingAndClosingTheTabBothFail(t *testing.T) {
+	r := newRollbackEnv(t, true)
+	r.herdr.handlers["pane run"] = failWith([]byte(`{"id":"cli:pane:run","error":{"code":"pane_not_found","message":"pane w1:p2 not found"}}`))
+	r.herdr.handlers["tab close"] = failWith([]byte(`{"id":"cli:tab:close","error":{"code":"tab_not_found","message":"tab w1:t2 not found"}}`))
+
+	err := r.start(context.Background())
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	r.assertTabClosed(t)
+	paths := []string{r.worktree("t1", r.ws.Repos[0]), r.worktree("t1", r.ws.Repos[1])}
+	for _, p := range paths {
+		if _, statErr := os.Stat(p); statErr != nil {
+			t.Errorf("worktree %s: %v, want it kept: an agent may already run in it", p, statErr)
+		}
+	}
+	for _, repo := range []string{r.api, r.web} {
+		if out := runGit(t, repo, "branch", "--list", rollbackBranch); out == "" {
+			t.Errorf("%s lost branch %s, want it kept with its worktree", filepath.Base(repo), rollbackBranch)
+		}
+	}
+	if !strings.Contains(err.Error(), "kept") || !strings.Contains(err.Error(), paths[0]) {
+		t.Errorf("err = %v, want it to say the worktrees were kept and where (%s)", err, paths[0])
+	}
+}

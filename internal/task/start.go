@@ -178,14 +178,7 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 		return StartResult{}, fail(m.closeAfter(ctx, t.Herdr.TabID, err))
 	}
 	if err := m.typeInPane(ctx, t.Herdr.PaneID, typed); err != nil {
-		unsave := m.Store.Update(func(st *State) error {
-			st.Tasks = slices.DeleteFunc(st.Tasks, func(other Task) bool { return other.ID == id })
-			return nil
-		})
-		if unsave != nil {
-			err = errors.Join(err, fmt.Errorf("remove task from state: %w", unsave))
-		}
-		return StartResult{}, fail(m.closeAfter(ctx, t.Herdr.TabID, err))
+		return StartResult{}, m.undoTyped(ctx, t, err, fail)
 	}
 
 	res := StartResult{Task: t, Warnings: launch.Warnings}
@@ -209,6 +202,27 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 			"checkouts are shared with other task(s) %s; agents edit the same files", strings.Join(shared, ", ")))
 	}
 	return res, nil
+}
+
+// undoTyped undoes a start whose command could not be typed. herdr may have
+// typed it before failing, so the agent may run in the tab: while the tab
+// stays open, so do the task and its worktrees, for finish to clean up.
+func (m *Manager) undoTyped(ctx context.Context, t Task, err error, fail func(error) error) error {
+	if closeErr := m.Herdr.CloseTab(context.WithoutCancel(ctx), t.Herdr.TabID); closeErr != nil {
+		err = errors.Join(err, fmt.Errorf("close new tab: %w", closeErr))
+		if t.Isolated {
+			return fmt.Errorf("task %s/%s: kept with its worktrees %s, since its tab is still open; finish it: %w", t.Workspace, t.Name, strings.Join(t.Dirs, ", "), err)
+		}
+		return fmt.Errorf("task %s/%s: kept, since its tab is still open; finish it: %w", t.Workspace, t.Name, err)
+	}
+	unsave := m.Store.Update(func(st *State) error {
+		st.Tasks = slices.DeleteFunc(st.Tasks, func(other Task) bool { return other.ID == t.ID })
+		return nil
+	})
+	if unsave != nil {
+		err = errors.Join(err, fmt.Errorf("remove task from state: %w", unsave))
+	}
+	return fail(err)
 }
 
 // closeAfter closes a tab created by a failed start and returns err, joined
