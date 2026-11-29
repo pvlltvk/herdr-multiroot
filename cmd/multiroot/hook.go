@@ -13,7 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
+	"unicode/utf8"
 
 	"github.com/spf13/cobra"
 
@@ -174,9 +174,9 @@ func openHookLog(stateDir string) (*os.File, error) {
 
 func logHookf(w io.Writer, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
-	// Values come from the agent's payload: a newline in one would start a
-	// line of its own.
-	if strings.ContainsFunc(msg, unicode.IsControl) {
+	// Values come from the agent's payload and env: a newline in one would
+	// start a line of its own, and other bytes would reach a terminal.
+	if !utf8.ValidString(msg) || strings.ContainsFunc(msg, func(r rune) bool { return !strconv.IsPrint(r) }) {
 		q := strconv.Quote(msg)
 		msg = q[1 : len(q)-1]
 	}
