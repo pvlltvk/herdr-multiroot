@@ -1,0 +1,72 @@
+name: Bug report
+description: Something in multiroot does not work as the README says.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        For a security problem, use private reporting instead (see SECURITY.md).
+        Leave secrets out of everything below, such as values from a workspace's `env`.
+  - type: input
+    id: multiroot-version
+    attributes:
+      label: multiroot version
+      description: Output of `multiroot --version`.
+      placeholder: multiroot 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: herdr-version
+    attributes:
+      label: herdr version
+      description: Output of `herdr --version`.
+      placeholder: herdr 0.9.5
+    validations:
+      required: true
+  - type: input
+    id: agent
+    attributes:
+      label: Agent and version
+      description: Output of `claude --version` or `codex --version`, if the bug involves a task.
+      placeholder: Codex 0.172.0
+  - type: input
+    id: os
+    attributes:
+      label: OS
+      description: OS, version and CPU.
+      placeholder: macOS 15 on arm64
+    validations:
+      required: true
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: Include the exact error message, if there is one.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The commands or keys, starting from a workspace file if one is involved.
+      placeholder: |
+        1. multiroot ws add shop ~/code/shop-api ~/code/shop-web
+        2. multiroot start shop fix-auth --isolate
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: hook-log
+    attributes:
+      label: hook.log excerpt
+      description: |
+        For problems with resume, reopen or a herdr restart: the lines from
+        `~/.local/state/herdr/plugins/multiroot/hook.log` (or `$XDG_STATE_HOME/herdr/plugins/multiroot/hook.log`)
+        around the time it happened. Remove paths, task names and session ids you do not want to share.
+      render: text

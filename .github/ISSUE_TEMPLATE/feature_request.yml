@@ -1,0 +1,29 @@
+name: Feature request
+description: Something multiroot should do that it does not.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What you are trying to do
+      description: The task or workflow, and where multiroot gets in the way or falls short today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like multiroot to do
+      description: The command, key or behaviour you have in mind.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead now
+      description: Workarounds, or other tools you use for it.
+  - type: input
+    id: versions
+    attributes:
+      label: multiroot and herdr versions
+      description: Output of `multiroot --version` and `herdr --version`.
+      placeholder: multiroot 0.1.0, herdr 0.9.5
