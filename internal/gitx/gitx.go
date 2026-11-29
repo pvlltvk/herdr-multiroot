@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -23,7 +24,7 @@ func IsWorkTree(ctx context.Context, dir string) (bool, error) {
 		}
 		return false, err
 	}
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--is-inside-work-tree").Output()
+	out, err := plain(ctx, "-C", dir, "rev-parse", "--is-inside-work-tree").Output()
 	if err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {
 			return false, nil
@@ -35,7 +36,7 @@ func IsWorkTree(ctx context.Context, dir string) (bool, error) {
 
 // TopLevel returns the root of the git work tree that contains dir.
 func TopLevel(ctx context.Context, dir string) (string, error) {
-	out, err := exec.CommandContext(ctx, "git", "-C", dir, "rev-parse", "--show-toplevel").Output()
+	out, err := plain(ctx, "-C", dir, "rev-parse", "--show-toplevel").Output()
 	if err != nil {
 		if _, ok := errors.AsType[*exec.ExitError](err); ok {
 			return "", fmt.Errorf("%s is not in a git repository", dir)
@@ -52,8 +53,25 @@ const waitDelay = 500 * time.Millisecond
 // command runs git without optional locks: git status would otherwise lock and
 // rewrite the index, failing an agent's git commit in the same repo meanwhile.
 func command(ctx context.Context, dir string, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "git", append([]string{"--no-optional-locks", "-C", dir}, args...)...)
+	cmd := plain(ctx, append([]string{"--no-optional-locks", "-C", dir}, args...)...)
 	cmd.WaitDelay = waitDelay
+	return cmd
+}
+
+// repoLocation are the variables that point git at another repository than
+// the one -C names; a task's tab can carry them from the workspace env.
+var repoLocation = []string{
+	"GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
+	"GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE",
+}
+
+// plain is git with args, in multiroot's environment without repoLocation.
+func plain(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "git", args...)
+	cmd.Env = slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		k, _, _ := strings.Cut(kv, "=")
+		return slices.Contains(repoLocation, k)
+	})
 	return cmd
 }
 
@@ -67,7 +85,7 @@ func output(ctx context.Context, dir string, args ...string) ([]byte, error) {
 func outputEnv(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
 	cmd := command(ctx, dir, args...)
 	if env != nil {
-		cmd.Env = append(os.Environ(), env...)
+		cmd.Env = append(cmd.Env, env...)
 	}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

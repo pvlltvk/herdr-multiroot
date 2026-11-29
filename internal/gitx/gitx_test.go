@@ -425,3 +425,43 @@ func TestHeadName(t *testing.T) {
 		t.Error("not a repository: want an error")
 	}
 }
+
+func TestGit_IgnoresInheritedRepositoryLocation(t *testing.T) {
+	ctx := context.Background()
+	other := gitInit(t)
+	git(t, other, "commit", "-q", "--allow-empty", "-m", "init")
+	git(t, other, "checkout", "-q", "-b", "other-branch")
+	repo := gitInit(t)
+	write(t, filepath.Join(repo, "f.txt"), "f")
+	git(t, repo, "add", ".")
+	git(t, repo, "commit", "-q", "-m", "init")
+	git(t, repo, "checkout", "-q", "-b", "repo-branch")
+	plain := t.TempDir()
+
+	t.Setenv("GIT_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_WORK_TREE", other)
+	t.Setenv("GIT_COMMON_DIR", filepath.Join(other, ".git"))
+	t.Setenv("GIT_INDEX_FILE", filepath.Join(other, ".git", "index"))
+	t.Setenv("GIT_OBJECT_DIRECTORY", filepath.Join(other, ".git", "objects"))
+	t.Setenv("GIT_ALTERNATE_OBJECT_DIRECTORIES", filepath.Join(other, ".git", "objects"))
+	t.Setenv("GIT_NAMESPACE", "ns")
+
+	if got, err := IsWorkTree(ctx, plain); err != nil || got {
+		t.Errorf("IsWorkTree(plain dir) = %v, %v; want false, nil", got, err)
+	}
+	if got, err := IsWorkTree(ctx, repo); err != nil || !got {
+		t.Errorf("IsWorkTree(repo) = %v, %v; want true, nil", got, err)
+	}
+	if got, err := TopLevel(ctx, repo); err != nil || got != realPath(t, repo) {
+		t.Errorf("TopLevel(repo) = %q, %v; want %q", got, err, realPath(t, repo))
+	}
+	if got, err := HeadName(ctx, repo); err != nil || got != "repo-branch" {
+		t.Errorf("HeadName(repo) = %q, %v; want repo-branch", got, err)
+	}
+	if got, err := CommonDir(ctx, repo); err != nil || got != filepath.Join(realPath(t, repo), ".git") {
+		t.Errorf("CommonDir(repo) = %q, %v; want the repo's own .git", got, err)
+	}
+	if got, err := StatusChanges(ctx, repo); err != nil || len(got.Tracked)+len(got.Untracked) != 0 {
+		t.Errorf("StatusChanges(clean repo) = %+v, %v; want no changes", got, err)
+	}
+}
