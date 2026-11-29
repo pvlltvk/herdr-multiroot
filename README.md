@@ -181,6 +181,10 @@ Limits:
   still reopens them.
 - herdr 0.9.1 cannot relaunch agents: tasks show `stopped` after a restart until
   you reopen them.
+- The agent, its hook and the relaunch run in herdr's panes and find multiroot's
+  state through `HOME` and `XDG_*` there. Run `multiroot` with the same values
+  as the herdr server (from a herdr pane they are the same); a CLI started with
+  another `XDG_STATE_HOME` saves tasks the agent cannot find.
 
 ### Workspace file
 
@@ -208,15 +212,18 @@ A workspace file is refused, when it is loaded, imported, added with `ws add` or
 saved from the form, if it has:
 
 - a control character (tab, newline, escape…) in a repo's `path`, `name` or
-  `copy` entries, or in `notes`;
+  `copy` entries, in `notes` or in `default_agent`;
+- a `notes` path that is not absolute or `~/…`;
 - NUL in a `setup` line or an env value (other control characters are fine
   there: setup lines are typed escaped, so none acts as a key in the pane);
 - an env key that is not a plain name (letters, digits and `_`, not starting
   with a digit), or one multiroot or herdr sets for a task: `HOME`,
   `XDG_CONFIG_HOME`, `XDG_STATE_HOME`, `XDG_DATA_HOME`, `HERDR_*`, `MULTIROOT_*`;
-- a `name` other than the file's own (`shop.toml` is `shop`).
+- a `name` other than the file's own (`shop.toml` is `shop`), or a file name
+  that is not a valid workspace name.
 
-The error names the workspace, the repo and the field.
+The error names the workspace, the repo and the field; for env and setup it
+names the key or the line number, not the value, which may be a secret.
 
 `env` can hold secrets. multiroot writes workspace files readable only by you
 (0600, in a 0700 directory when it creates one); a file you wrote yourself keeps
@@ -302,8 +309,8 @@ agent-detection manifest resets herdr's detection, and a fake agent that had
 exited just before (before herdr's next probe) was never seen to exit and stayed
 listed.
 
-Commands are typed into the tab's shell, quoted for POSIX shells and zsh; fish
-may hit quoting edge cases.
+Commands are typed into the tab's shell, quoted so that POSIX shells, bash, zsh
+and fish read them the same way.
 
 Design notes: [docs/design.md](docs/design.md).
 
