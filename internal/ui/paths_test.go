@@ -72,7 +72,11 @@ func TestDisplayPath(t *testing.T) {
 }
 
 func TestDisplayPathHomeBehindSymlink(t *testing.T) {
-	target := t.TempDir()
+	// git reports fully resolved paths; macOS's temp dir is itself a symlink.
+	target, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	link := filepath.Join(t.TempDir(), "home")
 	if err := os.Symlink(target, link); err != nil {
 		t.Fatal(err)
