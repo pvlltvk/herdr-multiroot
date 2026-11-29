@@ -2,10 +2,12 @@
 
 herdr-multiroot is a [herdr](https://herdr.dev) plugin in Go: named groups of
 git repos (workspaces) and one coding agent per task, each in its own herdr
-tab, optionally in per-repo worktrees. `README.md` is the user guide;
-`docs/design.md` is the design, including what was verified about herdr,
-Claude and Codex. Read the relevant part of the design before changing
-behaviour, and keep both files in step with what ships.
+tab, optionally in per-repo worktrees. `README.md` is the overview and
+`docs/` the user guide (`install.md`, `usage.md`, `configuration.md`,
+`agents.md`, `troubleshooting.md`); `docs/design.md` is the design, including
+what was verified about herdr, Claude and Codex. Read the relevant part of the
+design before changing behaviour, and keep the guide and the design in step
+with what ships.
 
 ## Layout
 

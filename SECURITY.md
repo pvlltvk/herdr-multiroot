@@ -15,4 +15,4 @@ Do not open a public issue for it. Include the multiroot version
 reproduce it. Leave secrets out, such as values from a workspace's `env`.
 
 This includes a release binary whose checksum the install refused (see
-"Troubleshooting" in the README).
+[Troubleshooting](docs/troubleshooting.md#the-install-fails-on-a-checksum)).

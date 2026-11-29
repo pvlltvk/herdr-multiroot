@@ -1,5 +1,5 @@
 name: Bug report
-description: Something in multiroot does not work as the README says.
+description: Something in multiroot does not work as the documentation says.
 labels: [bug]
 body:
   - type: markdown

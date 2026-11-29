@@ -41,7 +41,7 @@ herdr-multiroot's own UI (a popup pane) is where workspaces and tasks are create
 - `.code-workspace` parsing (JSON with comments): `github.com/tailscale/hujson`.
 - TOML: `github.com/BurntSushi/toml` (or `pelletier/go-toml/v2`).
 - herdr is driven only through its CLI (`$HERDR_BIN_PATH`, falling back to `herdr` in `PATH`); every command used returns JSON. No direct socket access.
-- Runtime dependencies: herdr ≥ 0.9.1, git ≥ 2.20, `claude` and/or `codex` in `PATH`. Every herdr command herdr-multiroot uses works on 0.9.1 except registering a resume command, which needs ≥ 0.9.2; herdr-multiroot checks `herdr --version` and skips resume registration on older versions.
+- Runtime dependencies: herdr ≥ 0.9.1, git ≥ 2.36 (Ubuntu 22.04's git 2.34 rejects `git worktree list --porcelain -z`), `claude` and/or `codex` in `PATH`. Every herdr command herdr-multiroot uses works on 0.9.1 except registering a resume command, which needs ≥ 0.9.2; herdr-multiroot checks `herdr --version` and skips resume registration on older versions.
 
 ## Storage
 
@@ -192,7 +192,7 @@ herdr detects Claude Code and Codex, and their status, from the screen without a
 
 ## Sidebar tokens
 
-herdr's own `branch` and `git_status` on a workspace row come from the workspace's cwd, the primary repo only. herdr-multiroot reports display-only tokens (source `multiroot`) that the user places in their herdr config; it never edits that config. The README shows the rows:
+herdr's own `branch` and `git_status` on a workspace row come from the workspace's cwd, the primary repo only. herdr-multiroot reports display-only tokens (source `multiroot`) that the user places in their herdr config; it never edits that config. [configuration.md](configuration.md#herdr-sidebar) shows the rows:
 
 - `$repos` on every herdr workspace that belongs to a multiroot workspace: each repo in workspace order as `<name> <branch>`, joined with ` · `, e.g. `api main · web feat/login`. A detached HEAD shows its short id, a branch without commits its name, a missing or non-git repo `<name> ?`. It shows no uncommitted changes, like herdr's own `branch`: on a main checkout they are mostly local config and build output, and reading them takes a `git status` per repo on every refresh.
 - `$task` on the root pane of every isolated task: per repo with something, `+N` commits on the task branch beyond its base (`+?` when the base no longer resolves), `*` for what finish would call uncommitted (changed files, edited copies, commits not on any branch), or `gone` for a missing worktree, e.g. `api +2* · web +1`. A repo with nothing is left out; with nothing at all the token is cleared and herdr hides the row. Shared-checkout tasks get no token.
@@ -288,13 +288,13 @@ Build: `[[build]]` takes `command` (argv) and optional `platforms`; it runs on `
 
 For local development (`plugin link`) the developer runs `make build`.
 
-Installs and upgrades: `herdr plugin install owner/repo [--ref REF]` fetches the default branch's HEAD or REF. `herdr plugin update` exists from herdr 0.9.4 and re-fetches the stored ref, so a `--ref v0.1.0` install stays on v0.1.0; 0.9.1 has no `update`. Upgrading a pinned install means installing again with the new tag. herdr 0.9.5 installs each version in a new directory (`…/github-installations/<pid>-<n>/checkout`, so `plugin_root` changes) and removes old installations once nothing uses them. Tasks running at upgrade time registered their relaunch command and hooks with the old installation's absolute `bin/multiroot`, so they may not come back after a herdr restart until their agent starts again under the new install; the README says to quit and reopen each running task after an upgrade, and to re-point the `PATH` link. herdr refuses to replace a linked plugin with a GitHub install (`herdr plugin unlink multiroot` first), and `herdr plugin uninstall` keeps the plugin's config and state dirs.
+Installs and upgrades: `herdr plugin install owner/repo [--ref REF]` fetches the default branch's HEAD or REF. `herdr plugin update` exists from herdr 0.9.4 and re-fetches the stored ref, so a `--ref v0.1.0` install stays on v0.1.0; 0.9.1 has no `update`. Upgrading a pinned install means installing again with the new tag. herdr 0.9.5 installs each version in a new directory (`…/github-installations/<pid>-<n>/checkout`, so `plugin_root` changes) and removes old installations once nothing uses them. Tasks running at upgrade time registered their relaunch command and hooks with the old installation's absolute `bin/multiroot`, so they may not come back after a herdr restart until their agent starts again under the new install; [install.md](install.md#running-tasks-after-an-upgrade) says to quit and reopen each running task after an upgrade, and to re-point the `PATH` link. herdr refuses to replace a linked plugin with a GitHub install (`herdr plugin unlink multiroot` first), and `herdr plugin uninstall` keeps the plugin's config and state dirs.
 
-Keybinding: plugins cannot declare keys (a `[[keys.command]]` in the manifest is ignored); the README tells the user to add to `~/.config/herdr/config.toml` (verified: key → action → popup opens):
+Keybinding: plugins cannot declare keys (a `[[keys.command]]` in the manifest is ignored); the [README](../README.md#install) tells the user to add to `~/.config/herdr/config.toml` (verified: key → action → popup opens):
 
 ```toml
 [[keys.command]]
-key = "prefix+w"
+key = "prefix+m"
 type = "plugin_action"
 command = "multiroot.open"
 description = "multiroot workspaces"
@@ -405,7 +405,7 @@ The same binary is the CLI. Outside herdr it uses `herdr` from `PATH` (default s
 - Unit tests: `.code-workspace` parsing (comments, trailing commas, relative paths, `name`), slug and name validation, adapter command building (quoting, notes, env in resume argv), reconciliation against canned herdr JSON, worktree rollback logic with a fake git runner.
 - Integration tests behind a build tag: real git repos in a temp dir and a fully isolated herdr server (`XDG_CONFIG_HOME`/`XDG_STATE_HOME` set to a short temp dir, `herdr server` in the background, `[update] version_check = false` and `manifest_check = false` in its config), removed afterwards. herdr (0.9.1 and 0.9.5) fetches agent-detection manifests at startup, and applying one resets per-pane detection without a log line. An agent that exits between herdr's last probe and the reset (a window of up to ~0.3 s) is then never seen to exit: the probe after the reset finds no agent and, with no previous one, reports no change, so the pane stays listed for good. That made the stopped-task itests flake on CI (2026-11-18; mechanism and repro 2026-11-29). `herdr pane release-agent` and `server reload-agent-manifests` reset detection the same way. Keep the socket path short — herdr fails if it exceeds `sun_path`. Pass `--env XDG_CONFIG_HOME=…` etc. to created workspaces so panes get the real values back.
 - Clean `golangci-lint`.
-- README: install (a release tag with `--ref`, upgrades, from source, `link`), uninstall, troubleshooting, keybinding snippet, optional herdr integrations, example workspace.
+- User docs: the README (what it is, requirements, the `--ref` install line and keybinding snippet, a quick start) and the pages under `docs/`: [install.md](install.md) (the build, upgrades, from source, `link`, uninstall), [usage.md](usage.md) (popup, tasks, CLI reference), [configuration.md](configuration.md) (example workspace, sidebar tokens), [agents.md](agents.md) (hooks, resume limits, optional herdr integrations) and [troubleshooting.md](troubleshooting.md).
 
 ## Open items (verify during implementation)
 

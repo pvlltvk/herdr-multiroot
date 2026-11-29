@@ -10,4 +10,4 @@
 
 - [ ] `make lint test` pass
 - [ ] `make integration` passes, if the change touches herdr calls, the popup, or start and finish
-- [ ] README.md and docs/design.md updated, if behaviour changed
+- [ ] User docs (README.md, docs/*.md) and docs/design.md updated, if behaviour changed
