@@ -74,9 +74,9 @@ func (m *Manager) planWorktrees(ctx context.Context, w workspace.Workspace, task
 		if exists {
 			return nil, fmt.Errorf("%s: branch %s already exists; delete it or use another task name", name, branch)
 		}
-		for _, line := range r.Setup {
+		for i, line := range r.Setup {
 			if strings.ContainsRune(line, 0) {
-				return nil, fmt.Errorf("%s: setup line %q has a NUL character, which a shell cannot run; remove it from the workspace file", name, line)
+				return nil, fmt.Errorf("%s: setup line %d has a NUL character, which a shell cannot run; remove it from the workspace file", name, i+1)
 			}
 		}
 		path := filepath.Join(m.taskDir(w.Name, task), name)
@@ -289,7 +289,7 @@ func launchCommand(wts []worktree, agent []string) string {
 	}
 	// Each line is evaluated on its own, so a comment or a trailing ";" ends
 	// with its line; mr_run prints it first, as set -x would.
-	setup := `export PAGER=cat GIT_PAGER=cat; set -e; mr_run() { printf '+ %s\n' "$1" >&2; eval "$1"; }; ` + strings.Join(script, "; ")
+	setup := `export PAGER=cat GIT_PAGER=cat; set -e; mr_run() { printf '+ %s\n' "$1" >&2; eval "$1"; }; mr_runx() { mr_run "${1%x}"; }; ` + strings.Join(script, "; ")
 	return adapter.ShellJoin([]string{"sh", "-c", setup}) + " && " + adapter.ShellJoin(agent)
 }
 
@@ -317,7 +317,9 @@ func setupStep(line string) string {
 		}
 		i += size
 	}
-	return `mr_run "$(printf '%b' ` + adapter.ShellJoin([]string{b.String()}) + `)"`
+	// Command substitution drops trailing newlines, so printf adds an x after
+	// them, which mr_runx strips.
+	return `mr_runx "$(printf '%bx' ` + adapter.ShellJoin([]string{b.String()}) + `)"`
 }
 
 // uncommittedWarnings names the repos whose source checkouts have changes

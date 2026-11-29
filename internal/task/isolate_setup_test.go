@@ -1,6 +1,7 @@
 package task
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -281,5 +282,90 @@ func TestStartIsolated_WarnsAboutUncommittedSourceChanges(t *testing.T) {
 	want := "api has uncommitted changes; its worktree starts from " + headSHA(t, api)[:7] + " without them"
 	if len(res.Warnings) != 1 || res.Warnings[0] != want {
 		t.Errorf("warnings = %q, want only %q (web's only change is a copied file)", res.Warnings, want)
+	}
+}
+
+func TestStartIsolated_SetupRefusesNULWithoutPrintingTheLine(t *testing.T) {
+	ws := isolateWorkspace(false, initRepo(t, "api"))
+	ws.Repos[0].Setup = []string{"echo ok", "deploy --token=tok-SECRET-9f3 \x00"}
+	e := newIsolateEnv(t, ws)
+
+	_, err := e.m.Start(context.Background(), StartOpts{Workspace: "shop", Task: "t1", Isolate: new(true)})
+	if err == nil {
+		t.Fatal("Start succeeded with a NUL in a setup line")
+	}
+	for _, want := range []string{"api", "line 2"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("error = %q, want it to mention %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "tok-SECRET-9f3") {
+		t.Errorf("error = %q, want the setup line's text left out: it can hold a token", err)
+	}
+}
+
+func TestLaunchCommand_SetupKeepsTrailingNewlines(t *testing.T) {
+	for _, tail := range []string{"\n", "\n\n"} {
+		t.Run(strconv.Quote(tail), func(t *testing.T) {
+			line := "printf '%s' foo\\" + tail
+			want, err := exec.Command("sh", "-c", line).Output()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(want) != "foo" {
+				t.Fatalf("sh -c of the line printed %q, want foo: the test's premise is wrong", want)
+			}
+			dir := t.TempDir()
+			typed := launchCommand([]worktree{{path: dir, setup: []string{line}}}, []string{"true"})
+
+			run := exec.Command("sh", "-c", typed)
+			var trace strings.Builder
+			run.Stderr = &trace
+			got, err := run.Output()
+			if err != nil {
+				t.Fatalf("running %q: %v", typed, err)
+			}
+			if !bytes.Equal(got, want) {
+				t.Errorf("typed setup printed %q, want %q as sh -c of the line prints", got, want)
+			}
+			if wantTrace := "+ " + line + "\n"; !strings.Contains(trace.String(), wantTrace) {
+				t.Errorf("trace = %q, want it to show %q", trace.String(), wantTrace)
+			}
+		})
+	}
+}
+
+func TestLaunchCommand_HostileWorktreePathStaysOneWordInEveryShell(t *testing.T) {
+	for _, name := range []string{"sh", "bash", "zsh", "fish"} {
+		t.Run(name, func(t *testing.T) {
+			path, err := exec.LookPath(name)
+			if err != nil {
+				t.Skipf("%s not available: %v", name, err)
+			}
+			dir := t.TempDir() + string(filepath.Separator) + `a\'; echo INJECTED; #`
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			typed := launchCommand(
+				[]worktree{{path: dir, setup: []string{"printf '%s' ran-setup"}}},
+				[]string{"printf", "%s", "-then-agent"})
+
+			args := []string{"-c", typed}
+			switch name {
+			case "zsh":
+				args = []string{"-f", "-c", typed}
+			case "fish":
+				args = []string{"--no-config", "-c", typed}
+			}
+			run := exec.Command(path, args...)
+			run.Dir = t.TempDir()
+			out, err := run.Output()
+			if err != nil {
+				t.Fatalf("%s running %q: %v", name, typed, err)
+			}
+			if got, want := string(out), "ran-setup-then-agent"; got != want {
+				t.Errorf("%s printed %q, want %q: the path must reach cd as one word and run no command", name, got, want)
+			}
+		})
 	}
 }
