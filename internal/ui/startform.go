@@ -318,9 +318,12 @@ func (m *startForm) submit() tea.Cmd {
 	}
 	run := func() tea.Msg {
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		// Cancelling after Start returns, from the goroutine, would make a
+		// finished start and a done context ready together, and select
+		// picks one at random: an instant result could show as a timeout.
+		defer cancel()
 		done := make(chan startedMsg, 1)
 		go func() {
-			defer cancel()
 			res, err := start(ctx, opts)
 			done <- startedMsg{res: res, err: err}
 		}()

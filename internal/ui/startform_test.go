@@ -255,6 +255,19 @@ func TestStartFormSubmitStartsWithFormValues(t *testing.T) {
 	}
 }
 
+// The start function returns before the deadline, so the result must win
+// however late the command reaches its select.
+func TestStartFormResultBeatsTimeout(t *testing.T) {
+	for range 200 {
+		r := &startRecorder{err: errors.New("task \"t1\" already exists")}
+		m := newStartForm(StartFormOptions{Workspaces: shop(), Agents: []string{"claude"}, Start: r.start})
+		m.ws, m.name = "shop", "t1"
+		if _, ok := runStart(t, m.submit()).(startedMsg); !ok {
+			t.Fatal("an instant start error was reported as a timeout")
+		}
+	}
+}
+
 func TestStartFormErrorStaysUntilKey(t *testing.T) {
 	r := &startRecorder{err: errors.New("task \"t1\" already exists")}
 	focus := &actionRecorder{}
