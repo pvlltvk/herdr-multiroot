@@ -298,8 +298,9 @@ make fmt           # gofumpt + goimports; CI runs make fmt-check tidy-check
 Integration tests start their own herdr server under `~/.cache/mrit-*` and a
 fake `claude`; they never touch your herdr session or agent configs. The test
 server runs with herdr's update and manifest checks off: applying a fetched
-agent-detection manifest resets herdr's detection, and a fake agent that exited
-after that stayed listed.
+agent-detection manifest resets herdr's detection, and a fake agent that had
+exited just before (before herdr's next probe) was never seen to exit and stayed
+listed.
 
 Commands are typed into the tab's shell, quoted for POSIX shells and zsh; fish
 may hit quoting edge cases.
