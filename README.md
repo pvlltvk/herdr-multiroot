@@ -40,6 +40,14 @@ To upgrade, run the same command with the new tag in `--ref`. `herdr plugin
 update` (herdr 0.9.4 and newer; 0.9.1 has none) fetches the ref you installed
 again, so it keeps a pinned install on the same tag.
 
+herdr 0.9.5 installs each version in a new directory, so `plugin_root`
+changes, and removes the old one once nothing uses it. A task that was running
+during the upgrade registered the old directory's `bin/multiroot` to relaunch
+its agent and run its hooks, so it may not come back after a herdr restart.
+After upgrading, quit the agent in each running task and reopen it (`Enter` in
+the popup, or `multiroot reopen <workspace> <task>`), and point the `PATH`
+link below at the new `plugin_root`.
+
 From source: a plain `herdr plugin install pvlltvk/herdr-multiroot` fetches
 `main`. Unless `main` is exactly at a release, the build runs `go build` and
 needs Go 1.27. Run the same command again to update it.
@@ -339,9 +347,13 @@ about multiroot's data directory. With the default XDG locations (use your
 | `~/.local/state/herdr/plugins/multiroot` | `state.json` (tasks), `hook.log`, `claude-hooks.json`, lock files |
 | `~/.local/share/herdr/plugins/multiroot` | `worktrees/`, isolated tasks' worktrees |
 
-Remove them with `rm -rf` once you no longer need the workspace files. If you
-removed `worktrees/` while tasks were still open, run `git worktree prune` in
-each repo. Task branches that finish kept (`git branch --list 'multiroot/*'`)
+Remove the config and state directories with `rm -rf` once you no longer need
+the workspace files. Remove `worktrees/` only once every isolated task is
+finished, or after you copied what you want to keep out of its worktrees: a
+worktree can hold uncommitted and untracked work that is in no repo, and `git
+worktree prune` only cleans up git's records of removed worktrees, not the
+work. If you removed worktrees of unfinished tasks, run `git worktree prune`
+in each repo. Task branches that finish kept (`git branch --list 'multiroot/*'`)
 and the backups of forced finishes (`git for-each-ref refs/multiroot-backup`)
 stay in your repos. Remove the key binding from
 `~/.config/herdr/config.toml` and the `PATH` link too.
@@ -356,9 +368,11 @@ plugin install pvlltvk/herdr-multiroot --ref v0.1.0`), or install Go.
 **The build fell back to Go, or failed, with a tag.** `build.sh` runs `go
 build` when the release for the manifest version is missing, when its
 `COMMIT` file names another commit than the one herdr fetched, when a
-download fails, when neither `curl` nor `wget` is installed, or on a platform
-without a prebuilt binary. It says why on stderr; without Go the install then
-fails. Fix the cause (often network access to github.com) and install again.
+download fails, when neither `curl` nor `wget` is installed, when the only
+`wget` is BusyBox's, or on a platform without a prebuilt binary. Downloads use
+HTTPS only and time out, so a stalled download fails and falls back too. It
+says why on stderr; without Go the install then fails. Fix the cause (often
+network access to github.com) and install again.
 
 **The install fails on a checksum.** The downloaded binary did not match the
 release's `SHA256SUMS`. The build stops, installs nothing and does not fall

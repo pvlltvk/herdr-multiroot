@@ -27,8 +27,8 @@ First release.
 - Resume and reopen: `multiroot reopen` brings back a closed or stopped task
   with its agent session; on herdr 0.9.2 and newer, agents relaunch by
   themselves after a herdr restart.
-- A CLI for everything the popup does: `ws add`, `ws import`, `ws list`,
-  `ws rm`, `start`, `ls`, `open`, `reopen` and `finish`.
+- CLI commands `ws add`, `ws import`, `ws list`, `ws rm`, `start`, `ls`,
+  `open`, `reopen` and `finish`.
 - Prebuilt binaries for Linux and macOS, on amd64 and arm64, installed with
   `herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.0` and checked
   against the release's `SHA256SUMS`.
