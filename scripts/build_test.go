@@ -84,6 +84,14 @@ type buildCase struct {
 	tweak   func(r *release)
 	want    outcome
 	reasons []string
+
+	busybox  bool
+	fakeSum  string
+	logMv    bool
+	cdpath   bool
+	manifest string
+	tmpName  string
+	stale    string
 }
 
 type buildResult struct {
@@ -94,9 +102,14 @@ type buildResult struct {
 	binMode  os.FileMode
 	binFound bool
 	tmpLeft  []string
+	argvs    []string
+	mvCalls  []string
+	binLeft  []string
+	binLstat bool
 }
 
 const fakeFetch = `#!/bin/sh
+echo "$*" >> '%[7]s'
 out=
 url=
 while [ $# -gt 0 ]; do
@@ -182,7 +195,11 @@ func runBuild(t *testing.T, c buildCase) buildResult {
 	}
 
 	work := t.TempDir()
-	writeFile(t, filepath.Join(work, "herdr-plugin.toml"), pluginManifest)
+	manifest := pluginManifest
+	if c.manifest != "" {
+		manifest = strings.Replace(manifest, `"0.1.0"`, `"`+c.manifest+`"`, 1)
+	}
+	writeFile(t, filepath.Join(work, "herdr-plugin.toml"), manifest)
 	if err := os.MkdirAll(filepath.Join(work, "scripts"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -191,6 +208,18 @@ func runBuild(t *testing.T, c buildCase) buildResult {
 	hostGit(t, work, "add", ".")
 	hostGit(t, work, "commit", "-q", "-m", "init")
 	head := hostGit(t, work, "rev-parse", "HEAD")
+
+	switch c.stale {
+	case "file":
+		writeFile(t, filepath.Join(work, "bin", "multiroot"), "stale\n")
+	case "symlink":
+		if err := os.MkdirAll(filepath.Join(work, "bin"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Symlink(filepath.Join(work, "nowhere"), filepath.Join(work, "bin", "multiroot")); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	rel := newRelease(head)
 	if c.tweak != nil {
@@ -204,11 +233,21 @@ func runBuild(t *testing.T, c buildCase) buildResult {
 	aux := t.TempDir()
 	urlLog := filepath.Join(aux, "urls.log")
 	goLog := filepath.Join(aux, "go.log")
+	argvLog := filepath.Join(aux, "argv.log")
+	mvLog := filepath.Join(aux, "mv.log")
 	binDir := filepath.Join(aux, "bin")
 	if err := os.Mkdir(binDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for _, name := range requiredTools {
+		if c.logMv && name == "mv" {
+			realMv, err := exec.LookPath("mv")
+			if err != nil {
+				t.Fatal(err)
+			}
+			writeScript(t, filepath.Join(binDir, "mv"), fmt.Sprintf("#!/bin/sh\necho \"$*\" >> '%s'\nexec '%s' \"$@\"\n", mvLog, realMv))
+			continue
+		}
 		if !linkTool(t, binDir, name) {
 			t.Fatalf("required tool %s not found on the host", name)
 		}
@@ -219,12 +258,19 @@ func runBuild(t *testing.T, c buildCase) buildResult {
 	if c.sumTool != "" {
 		linkTool(t, binDir, c.sumTool)
 	}
+	if c.fakeSum != "" {
+		writeScript(t, filepath.Join(binDir, "sha256sum"), "#!/bin/sh\n"+c.fakeSum+"\n")
+	}
 	fail := strings.Join(rel.fail, " ")
 	if c.curl {
-		writeScript(t, filepath.Join(binDir, "curl"), fmt.Sprintf(fakeFetch, "-o|--output", urlLog, releasePrefix, 22, fail, fixtures))
+		writeScript(t, filepath.Join(binDir, "curl"), fmt.Sprintf(fakeFetch, "-o|--output", urlLog, releasePrefix, 22, fail, fixtures, argvLog))
 	}
 	if c.wget {
-		writeScript(t, filepath.Join(binDir, "wget"), fmt.Sprintf(fakeFetch, "-O|--output-document", urlLog, releasePrefix, 8, fail, fixtures))
+		script := fmt.Sprintf(fakeFetch, "-O|--output-document", urlLog, releasePrefix, 8, fail, fixtures, argvLog)
+		if c.busybox {
+			script = strings.Replace(script, "\n", "\ncase \"$1\" in --help) echo 'BusyBox v1.36.1 multi-call binary.'; exit 0 ;; esac\n", 1)
+		}
+		writeScript(t, filepath.Join(binDir, "wget"), script)
 	}
 	writeScript(t, filepath.Join(binDir, "uname"), fmt.Sprintf(fakeUname, c.uname[0], c.uname[1]))
 	if c.goBin {
@@ -232,6 +278,22 @@ func runBuild(t *testing.T, c buildCase) buildResult {
 	}
 
 	env := isolatedEnv(t, binDir)
+	if c.cdpath {
+		decoy := t.TempDir()
+		writeFile(t, filepath.Join(decoy, "herdr-plugin.toml"), strings.Replace(pluginManifest, `"0.1.0"`, `"9.9.9"`, 1))
+		if err := os.MkdirAll(filepath.Join(decoy, "scripts"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env = append(env, "CDPATH="+decoy)
+	}
+	if c.tmpName != "" {
+		odd := filepath.Join(t.TempDir(), c.tmpName)
+		if err := os.MkdirAll(odd, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env = slices.DeleteFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TMPDIR=") })
+		env = append(env, "TMPDIR="+odd)
+	}
 	tmp := ""
 	for _, kv := range env {
 		if v, ok := strings.CutPrefix(kv, "TMPDIR="); ok {
@@ -246,6 +308,18 @@ func runBuild(t *testing.T, c buildCase) buildResult {
 
 	res.urls = nonEmptyLines(readFileOrEmpty(t, urlLog))
 	res.goCalls = nonEmptyLines(readFileOrEmpty(t, goLog))
+	res.argvs = nonEmptyLines(readFileOrEmpty(t, argvLog))
+	res.mvCalls = nonEmptyLines(readFileOrEmpty(t, mvLog))
+	if _, err := os.Lstat(filepath.Join(work, "bin", "multiroot")); err == nil {
+		res.binLstat = true
+	}
+	if binEntries, err := os.ReadDir(filepath.Join(work, "bin")); err == nil {
+		for _, e := range binEntries {
+			if e.Name() != "multiroot" {
+				res.binLeft = append(res.binLeft, e.Name())
+			}
+		}
+	}
 	info, err := os.Stat(filepath.Join(work, "bin", "multiroot"))
 	if err == nil {
 		res.binFound = true
@@ -282,6 +356,9 @@ func checkBuild(t *testing.T, c buildCase, res buildResult) {
 	if len(res.tmpLeft) > 0 {
 		t.Errorf("script left %v in TMPDIR", res.tmpLeft)
 	}
+	if len(res.binLeft) > 0 {
+		t.Errorf("script left %v in bin/", res.binLeft)
+	}
 	asset := c.asset
 	if asset == "" {
 		asset = "multiroot_linux_amd64"
@@ -305,7 +382,7 @@ func checkBuild(t *testing.T, c buildCase, res buildResult) {
 		if res.exit == 0 {
 			t.Errorf("exit 0, want a refusal")
 		}
-		if res.binFound {
+		if res.binFound || res.binLstat {
 			t.Errorf("bin/multiroot exists after a refusal")
 		}
 		if len(res.goCalls) > 0 {
