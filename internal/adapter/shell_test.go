@@ -15,7 +15,7 @@ func TestShellJoin(t *testing.T) {
 	}{
 		{"plain words unchanged", []string{"claude", "--add-dir", "/w/a_b-c.d", "K=v", "a@b%c+d:e,f"}, "claude --add-dir /w/a_b-c.d K=v a@b%c+d:e,f"},
 		{"space", []string{"my repo"}, `'my repo'`},
-		{"single quote", []string{"it's"}, `'it'\''s'`},
+		{"single quote", []string{"it's"}, `'it'"'"'s'`},
 		{"double quote", []string{`say "hi"`}, `'say "hi"'`},
 		{"double quote only", []string{`"`}, `'"'`},
 		{"dollar and backtick", []string{"$HOME", "`id`", "$(id)"}, "'$HOME' '`id`' '$(id)'"},
@@ -74,6 +74,45 @@ func TestShellJoin_RoundTripsThroughShell(t *testing.T) {
 				if !reflect.DeepEqual(got, argv) {
 					t.Fatalf("round trip of %q via %q = %q", argv, ShellJoin(argv), got)
 				}
+			}
+		})
+	}
+}
+
+func TestShellJoin_HostileWordsRoundTripInEveryShell(t *testing.T) {
+	words := []string{
+		`a\'; echo INJECTED; #`,
+		`a\\; echo INJECTED; #`,
+		"it's \\ $HOME \"q\" \\n $(id) `id` * ~ !x",
+		"",
+		"-n",
+		"--flag=-x",
+		"héllo 日本語",
+		"/tmp/my repo/it's here",
+	}
+	shells := []struct {
+		name string
+		args []string
+	}{
+		{"sh", []string{"-c"}},
+		{"bash", []string{"-c"}},
+		{"zsh", []string{"-f", "-c"}},
+		{"fish", []string{"--no-config", "-c"}},
+	}
+	for _, sh := range shells {
+		t.Run(sh.name, func(t *testing.T) {
+			path, err := exec.LookPath(sh.name)
+			if err != nil {
+				t.Skipf("%s not available: %v", sh.name, err)
+			}
+			line := ShellJoin(words)
+			out, err := exec.Command(path, append(append([]string{}, sh.args...), "printf '%s\\0' "+line)...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("%s running %q: %v\n%s", sh.name, line, err, out)
+			}
+			got := strings.Split(strings.TrimSuffix(string(out), "\x00"), "\x00")
+			if !reflect.DeepEqual(got, words) {
+				t.Fatalf("%s read %q back as %q, want %q", sh.name, line, got, words)
 			}
 		})
 	}

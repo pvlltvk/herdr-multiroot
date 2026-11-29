@@ -16,7 +16,37 @@ func shellQuote(s string) string {
 	if s != "" && !strings.ContainsFunc(s, needsQuote) {
 		return s
 	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
+	// fish reads \' and \\ as escapes even inside single quotes, so neither
+	// is put inside them: each goes in double quotes, which every shell reads
+	// the same way for these two.
+	var b strings.Builder
+	quoted := false
+	for _, r := range s {
+		if r == '\'' || r == '\\' {
+			if quoted {
+				b.WriteByte('\'')
+				quoted = false
+			}
+			if r == '\'' {
+				b.WriteString(`"'"`)
+			} else {
+				b.WriteString(`"\\"`)
+			}
+			continue
+		}
+		if !quoted {
+			b.WriteByte('\'')
+			quoted = true
+		}
+		b.WriteRune(r)
+	}
+	if quoted {
+		b.WriteByte('\'')
+	}
+	if b.Len() == 0 {
+		return "''"
+	}
+	return b.String()
 }
 
 func needsQuote(r rune) bool {

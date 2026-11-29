@@ -497,7 +497,7 @@ func TestStart_PassesNotesTextToCodexNotThePath(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := adapter.ShellJoin(rl.Argv)
+	cmd := strings.Join(rl.Argv, " ")
 	if !strings.Contains(cmd, "developer_instructions") || !strings.Contains(cmd, `don\u0027t stop`) || !strings.Contains(cmd, "be terse") {
 		t.Fatalf("relaunch argv = %q, want developer_instructions with the user's instructions and the notes text", cmd)
 	}
