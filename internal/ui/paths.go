@@ -68,26 +68,35 @@ func resolvePath(input, base, home string) string {
 	}
 }
 
+var evalSymlinks = filepath.EvalSymlinks
+
 // displayPath writes an absolute path under home as ~/…. Paths from git have
 // symlinks resolved, so a home behind a symlink (/home -> /var/home) is
-// matched by its resolved spelling too.
+// matched by its resolved spelling too, resolved only when the plain one
+// misses since this runs on the UI goroutine.
 func displayPath(abs, home string) string {
 	if home == "" {
 		return abs
 	}
-	homes := []string{home}
-	if resolved, err := filepath.EvalSymlinks(home); err == nil && resolved != home {
-		homes = append(homes, resolved)
+	if p, ok := underHome(abs, home); ok {
+		return p
 	}
-	for _, h := range homes {
-		if abs == h {
-			return "~"
-		}
-		if rel, ok := strings.CutPrefix(abs, h+string(filepath.Separator)); ok {
-			return "~/" + rel
+	if resolved, err := evalSymlinks(home); err == nil && resolved != home {
+		if p, ok := underHome(abs, resolved); ok {
+			return p
 		}
 	}
 	return abs
+}
+
+func underHome(abs, home string) (string, bool) {
+	if abs == home {
+		return "~", true
+	}
+	if rel, ok := strings.CutPrefix(abs, home+string(filepath.Separator)); ok {
+		return "~/" + rel, true
+	}
+	return "", false
 }
 
 // completePath lists the entries that can follow input, spelled the way the

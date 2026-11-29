@@ -94,6 +94,26 @@ func TestDisplayPathHomeBehindSymlink(t *testing.T) {
 	}
 }
 
+func TestDisplayPathPlainHomeSkipsResolving(t *testing.T) {
+	resolved := 0
+	orig := evalSymlinks
+	evalSymlinks = func(p string) (string, error) {
+		resolved++
+		return orig(p)
+	}
+	t.Cleanup(func() { evalSymlinks = orig })
+
+	for _, in := range []string{"/home/me", "/home/me/src/api"} {
+		displayPath(in, "/home/me")
+	}
+	if resolved != 0 {
+		t.Errorf("home resolved %d times for paths under its plain spelling, want 0", resolved)
+	}
+	if got := displayPath("/srv/repo", "/home/me"); got != "/srv/repo" || resolved != 1 {
+		t.Errorf("displayPath(/srv/repo) = %q after %d resolves, want /srv/repo after 1", got, resolved)
+	}
+}
+
 func completeTree(t *testing.T) (home string) {
 	t.Helper()
 	home = t.TempDir()
