@@ -1,0 +1,186 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/workflows/release.yml
+      - scripts/**
+      - go.mod
+      - CHANGELOG.md
+      - herdr-plugin.toml
+      - cmd/multiroot/root.go
+
+concurrency:
+  group: release-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify the release inputs
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Check the tag, the versions and the CHANGELOG
+        env:
+          TAG: ${{ github.ref_name }}
+          IS_TAG: ${{ github.ref_type == 'tag' }}
+        run: |
+          set -eu
+          if [ "$IS_TAG" = true ]; then
+            sh scripts/release-check.sh "$TAG" notes.md
+          else
+            version=$(sed -n 's/^version *= *"\(.*\)"[[:space:]]*$/\1/p' herdr-plugin.toml)
+            sh scripts/release-check.sh --no-branch "v$version" notes.md
+          fi
+          cat notes.md
+      - name: go test -race
+        run: make test
+      - name: govulncheck
+        run: make vuln
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes.md
+          if-no-files-found: error
+          retention-days: 7
+
+  build:
+    name: Build the release assets
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - name: Cross-compile
+        run: |
+          set -eu
+          mkdir dist
+          for target in linux/amd64 linux/arm64 darwin/amd64 darwin/arm64; do
+            os=${target%/*}
+            arch=${target#*/}
+            CGO_ENABLED=0 GOOS=$os GOARCH=$arch go build -trimpath -o "dist/multiroot_${os}_${arch}" ./cmd/multiroot
+          done
+      - name: Check the binary formats
+        run: |
+          set -eu
+          check() {
+            out=$(file "dist/$1")
+            echo "$out"
+            case $out in
+            *"$2"*) ;;
+            *) echo "dist/$1 is not $2" >&2; exit 1 ;;
+            esac
+          }
+          check multiroot_linux_amd64 'ELF 64-bit LSB executable, x86-64'
+          check multiroot_linux_arm64 'ELF 64-bit LSB executable, ARM aarch64'
+          check multiroot_darwin_amd64 'Mach-O 64-bit x86_64 executable'
+          check multiroot_darwin_arm64 'Mach-O 64-bit arm64 executable'
+      - name: Write SHA256SUMS and COMMIT
+        run: |
+          set -eu
+          cd dist
+          sha256sum multiroot_* > SHA256SUMS
+          git rev-parse HEAD > COMMIT
+          cat SHA256SUMS COMMIT
+          [ "$(wc -l < SHA256SUMS)" -eq 4 ]
+          for name in multiroot_linux_amd64 multiroot_linux_arm64 multiroot_darwin_amd64 multiroot_darwin_arm64; do
+            grep -q "  $name\$" SHA256SUMS
+          done
+          sha256sum --check --strict SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Publish the GitHub release
+    if: github.ref_type == 'tag'
+    needs: [verify, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: notes
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -eu
+          gh release create "$TAG" dist/* --verify-tag --title "$TAG" --notes-file notes/notes.md
+
+  smoke:
+    name: Smoke install (${{ matrix.os }}, herdr ${{ matrix.herdr }})
+    if: github.ref_type == 'tag'
+    needs: publish
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            herdr: v0.9.1
+            asset: herdr-linux-x86_64
+            sha256: 2a02fed16beb651ef006e1d43f048f652ca4dc58ad053cd2d44450563d5c54b7
+          - os: ubuntu-latest
+            herdr: v0.9.5
+            asset: herdr-linux-x86_64
+            sha256: 14d9e8bc8b4a9e0118d77c32266f76d461f09b40342eb23752960bd89f59929d
+          - os: macos-latest
+            herdr: v0.9.5
+            asset: herdr-macos-aarch64
+            sha256: fb77c2232a05a8035421382c894392f4174e4e38a18e48af3dd0290157c3a7e2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install herdr ${{ matrix.herdr }}
+        env:
+          HERDR_VERSION: ${{ matrix.herdr }}
+          HERDR_ASSET: ${{ matrix.asset }}
+          HERDR_SHA256: ${{ matrix.sha256 }}
+        run: |
+          set -eu
+          dest="$RUNNER_TEMP/herdr-$HERDR_VERSION"
+          mkdir -p "$dest"
+          curl -fsSL --retry 3 -o "$dest/herdr" \
+            "https://github.com/herdrdev/herdr/releases/download/${HERDR_VERSION}/${HERDR_ASSET}"
+          echo "$HERDR_SHA256  $dest/herdr" | shasum -a 256 --check --strict
+          chmod +x "$dest/herdr"
+          "$dest/herdr" --version
+          echo "MULTIROOT_SMOKE_HERDR=$dest/herdr" >> "$GITHUB_ENV"
+      - name: Install the tag with herdr, without Go
+        env:
+          TAG: ${{ github.ref_name }}
+        run: sh scripts/smoke-install.sh "$TAG"
