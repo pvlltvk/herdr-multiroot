@@ -67,6 +67,9 @@ func (s *Store) Get(name string) (Workspace, error) {
 }
 
 func (s *Store) load(name string) (Workspace, error) {
+	if err := ValidName(name); err != nil {
+		return Workspace{}, fmt.Errorf("%q: file name: %w", s.path(name), err)
+	}
 	var w Workspace
 	if _, err := toml.DecodeFile(s.path(name), &w); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {

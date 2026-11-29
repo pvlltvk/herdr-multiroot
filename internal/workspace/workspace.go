@@ -128,6 +128,13 @@ func (w Workspace) checkSyntax() error {
 	if hasControl(w.Notes) {
 		return fmt.Errorf("workspace %s: notes %q has a control character", w.Name, w.Notes)
 	}
+	// The agent reads the notes from the pane's directory, not multiroot's.
+	if w.Notes != "" && !filepath.IsAbs(w.Notes) && !strings.HasPrefix(w.Notes, "~/") {
+		return fmt.Errorf("workspace %s: notes %q must be absolute or start with ~/", w.Name, w.Notes)
+	}
+	if hasControl(w.DefaultAgent) {
+		return fmt.Errorf("workspace %s: default_agent %q has a control character", w.Name, w.DefaultAgent)
+	}
 	for _, k := range slices.Sorted(maps.Keys(w.Env)) {
 		if err := checkEnv(k, w.Env[k]); err != nil {
 			return fmt.Errorf("workspace %s: %w", w.Name, err)
@@ -155,7 +162,7 @@ func checkEnv(k, v string) error {
 		return fmt.Errorf("env key %q is reserved: multiroot and herdr set it for the task; use another name", k)
 	}
 	if strings.ContainsRune(v, 0) {
-		return fmt.Errorf("env %s: value %q has a NUL character", k, v)
+		return fmt.Errorf("env %s: value has a NUL character", k)
 	}
 	return nil
 }
@@ -181,9 +188,9 @@ func checkRepoSyntax(r Repo) error {
 			return fmt.Errorf("repo %s: copy entry %q has a control character", r.Path, c)
 		}
 	}
-	for _, line := range r.Setup {
+	for i, line := range r.Setup {
 		if strings.ContainsRune(line, 0) {
-			return fmt.Errorf("repo %s: setup line %q has a NUL character, which a shell cannot run", r.Path, line)
+			return fmt.Errorf("repo %s: setup line %d has a NUL character, which a shell cannot run", r.Path, i+1)
 		}
 	}
 	if !filepath.IsAbs(r.Path) && r.Path != "~" && !strings.HasPrefix(r.Path, "~/") {
