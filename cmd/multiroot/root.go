@@ -42,12 +42,12 @@ func isTerminal(f *os.File) bool {
 
 // runUI shows the tree of workspaces and tasks; it is what herdr's popup
 // pane runs.
-func runUI(_ *cobra.Command) error {
+func runUI(cmd *cobra.Command) error {
 	a, err := newApp()
 	if err != nil {
 		return err
 	}
-	m, err := a.manager()
+	m, err := a.manager(cmd.ErrOrStderr())
 	if err != nil {
 		return err
 	}

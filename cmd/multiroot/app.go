@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -34,7 +35,9 @@ func newApp() (*app, error) {
 
 // manager builds the task manager. herdr is looked up here rather than in
 // newApp so commands that do not need it work without herdr installed.
-func (a *app) manager() (*task.Manager, error) {
+// A warning from selfPath, such as the stable copy being unusable, goes to
+// warn: the manager still works, with this binary's own path.
+func (a *app) manager(warn io.Writer) (*task.Manager, error) {
 	h, err := herdr.New()
 	if err != nil {
 		return nil, err
@@ -43,9 +46,12 @@ func (a *app) manager() (*task.Manager, error) {
 	if err != nil {
 		return nil, err
 	}
-	self, err := os.Executable()
+	self, warning, err := selfPath()
 	if err != nil {
-		return nil, fmt.Errorf("find the multiroot binary for agents' session hooks: %w", err)
+		return nil, err
+	}
+	if warning != nil {
+		_, _ = fmt.Fprintf(warn, "warning: %v\n", warning)
 	}
 	return &task.Manager{Store: a.tasks, Workspaces: a.workspaces, Herdr: h, WorktreeRoot: filepath.Join(data, "worktrees"), Sidebar: true, CallerPane: os.Getenv("HERDR_PANE_ID"), Self: self}, nil
 }

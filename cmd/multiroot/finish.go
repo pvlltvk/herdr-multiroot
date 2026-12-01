@@ -17,7 +17,7 @@ func newFinishCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			m, err := a.manager()
+			m, err := a.manager(cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}

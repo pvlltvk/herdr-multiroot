@@ -45,8 +45,12 @@ func newRelaunchCmd() *cobra.Command {
 				return err
 			}
 			m := a.localManager()
-			if m.Self, err = os.Executable(); err != nil {
-				return fmt.Errorf("find the multiroot binary for the agent's session hook: %w", err)
+			var warning error
+			if m.Self, warning, err = selfPath(); err != nil {
+				return err
+			}
+			if warning != nil {
+				logRelaunchWarnings(m.Store.Dir(), args[0], []string{warning.Error()})
 			}
 			r, err := m.Relaunch(cmd.Context(), args[0], fresh)
 			if err != nil {

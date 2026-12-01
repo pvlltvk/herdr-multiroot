@@ -72,15 +72,11 @@ func herdrCalls(t *testing.T, log, prefix string) []string {
 	return lines
 }
 
-// relaunchCommand is what reopen types for the task, as the test binary is the
-// multiroot binary here.
+// relaunchCommand is what reopen types for the task: the stable copy of
+// multiroot, which is the test binary here.
 func relaunchCommand(t *testing.T, args ...string) string {
 	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	return adapter.ShellJoin(append([]string{self, "hook", "relaunch"}, args...))
+	return adapter.ShellJoin(append([]string{stableCopy(t), "hook", "relaunch"}, args...))
 }
 
 func withSession(tk task.Task, id string) task.Task {

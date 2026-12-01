@@ -130,9 +130,13 @@ func newHookWorkerCmd() *cobra.Command {
 				logHookf(out, "%s: resume not registered: %v", r.Agent, herdr.ErrNotFound)
 				return nil
 			}
-			if m.Self, err = os.Executable(); err != nil {
+			var warning error
+			if m.Self, warning, err = selfPath(); err != nil {
 				logHookf(out, "%s: resume not registered: %v", r.Agent, err)
 				return nil
+			}
+			if warning != nil {
+				logHookf(out, "%s: %v", r.Agent, warning)
 			}
 			// herdr's own Claude integration reports on SessionStart too;
 			// reporting after it keeps multiroot's resume command.

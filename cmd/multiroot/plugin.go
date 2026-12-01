@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"fmt"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -24,6 +26,11 @@ func newPluginCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
+			// The action is a run herdr starts, so it keeps the stable copy
+			// current like the popup and the hooks do.
+			if _, warning, err := selfPath(); err != nil || warning != nil {
+				_, _ = fmt.Fprintf(cmd.ErrOrStderr(), "warning: %v\n", errors.Join(err, warning))
+			}
 			id := os.Getenv("HERDR_PLUGIN_ID")
 			if id == "" {
 				id = xdg.PluginID
@@ -40,7 +47,7 @@ func newPluginCmd() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			m, err := a.manager()
+			m, err := a.manager(cmd.ErrOrStderr())
 			if err != nil {
 				return err
 			}
