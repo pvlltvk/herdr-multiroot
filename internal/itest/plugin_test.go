@@ -18,9 +18,23 @@ import (
 
 // linkPlugin installs the manifest and the built binary as a linked plugin.
 func (e *env) linkPlugin() {
+	e.t.Helper()
+	e.linkPluginAt(e.path("plugin"), binPath)
+}
+
+// linkPluginAt installs the manifest and the binary at bin as a plugin
+// linked from dir; the binary runs as dir/bin/multiroot.real.
+func (e *env) linkPluginAt(dir, bin string) {
+	e.t.Helper()
+	e.writePlugin(dir, bin)
+	e.herdrCmd("plugin", "link", dir)
+}
+
+// writePlugin lays out a plugin dir with the manifest and the binary at bin,
+// behind a wrapper that logs each run.
+func (e *env) writePlugin(dir, bin string) {
 	t := e.t
 	t.Helper()
-	dir := e.path("plugin")
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -31,18 +45,17 @@ func (e *env) linkPlugin() {
 	if err := os.WriteFile(filepath.Join(dir, "herdr-plugin.toml"), manifest, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	bin, err := os.ReadFile(binPath)
+	content, err := os.ReadFile(bin)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(dir, "bin", "multiroot.real"), bin, 0o755); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "bin", "multiroot.real"), content, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	wrapper := "#!/bin/sh\necho \"args=$*\" >> '" + e.pluginLog() + "'\nexec \"$0.real\" \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "bin", "multiroot"), []byte(wrapper), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	e.herdrCmd("plugin", "link", dir)
 }
 
 // pluginLog lists the arguments of every run of the linked plugin binary,

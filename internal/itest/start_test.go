@@ -130,9 +130,9 @@ path = %q
 	}
 }
 
-// assertClaudeHooksFile checks that the settings layer Claude got runs
-// this build's session hook, and that nothing was written to the agent's
-// own config under HOME.
+// assertClaudeHooksFile checks that the settings layer Claude got runs the
+// session hook of the stable copy of this build, and that nothing was
+// written to the agent's own config under HOME.
 func (e *env) assertClaudeHooksFile(path string) {
 	e.t.Helper()
 	b, err := os.ReadFile(path)
@@ -148,9 +148,10 @@ func (e *env) assertClaudeHooksFile(path string) {
 		e.t.Fatalf("%s: %v\n%s", path, err, b)
 	}
 	groups := settings.Hooks["SessionStart"]
-	if want := binPath + " hook claude-session"; len(settings.Hooks) != 1 || len(groups) != 1 || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Command != want {
+	if want := e.stableCopy() + " hook claude-session"; len(settings.Hooks) != 1 || len(groups) != 1 || len(groups[0].Hooks) != 1 || groups[0].Hooks[0].Command != want {
 		e.t.Errorf("%s = %s, want one SessionStart hook running %q", path, b, want)
 	}
+	assertSameFile(e.t, e.stableCopy(), binPath)
 	if _, err := os.Stat(e.path("home", ".claude")); !os.IsNotExist(err) {
 		e.t.Errorf("$HOME/.claude exists or cannot be checked: %v", err)
 	}
