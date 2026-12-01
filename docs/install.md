@@ -18,13 +18,14 @@ The README lists what multiroot needs to run:
 ## Install a release
 
 ```sh
-herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.0
+herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.1
 ```
 
 herdr fetches that tag and runs the plugin's build, `scripts/build.sh`, which
 installs the release's prebuilt binary as `bin/multiroot`. Then add the key
-binding from the [README](../README.md#install), and put `bin/multiroot` on
-your `PATH` if you want the CLI.
+binding from the [README](../README.md#install), and
+[put multiroot on your `PATH`](#put-multiroot-on-your-path) if you want the
+CLI.
 
 ## How the build works
 
@@ -66,17 +67,24 @@ picker) replaces herdr's action.
 
 ## Put multiroot on your PATH
 
-The popup runs the plugin's own `bin/multiroot`. To use the CLI outside the
-popup, put that binary on your `PATH` too. `herdr plugin list --json` shows
-the plugin's directory as `plugin_root`; link the binary from there, for
-example:
+herdr installs each version of the plugin in a new directory, so multiroot
+keeps a copy of itself where upgrades do not move it:
+`~/.local/share/herdr/plugins/multiroot/bin/multiroot`, or under
+`XDG_DATA_HOME` when it is set. Every time herdr runs the plugin (the popup,
+the key binding's action, its event hooks), the copy is updated to the
+installed version. Your agents' session hooks and herdr's relaunch after a
+restart run that copy too.
+
+To use the CLI outside the popup, link the copy onto your `PATH`:
 
 ```sh
-ln -s "<plugin_root>/bin/multiroot" ~/.local/bin/multiroot
+ln -s ~/.local/share/herdr/plugins/multiroot/bin/multiroot ~/.local/bin/multiroot
 ```
 
-For a linked checkout, link `"$PWD/bin/multiroot"` from the checkout. Check
-the link again after an upgrade: `plugin_root` can change.
+The copy appears the first time herdr runs the plugin, for example when you
+open the popup. Link the copy rather than `bin/multiroot` in the plugin's
+directory (`plugin_root` in `herdr plugin list --json`): that directory
+changes with every upgrade.
 
 ## Upgrade
 
@@ -84,15 +92,30 @@ Run the install command again with the new tag in `--ref`. `herdr plugin
 update` (herdr 0.9.4 and newer; 0.9.1 has none) fetches the ref you installed
 again, so it keeps a pinned install on the same tag.
 
-### Running tasks after an upgrade
+Running tasks keep working. herdr removes the old version's directory (at
+once, or when its server next starts if it is running), but tasks record the
+[stable copy](#put-multiroot-on-your-path), which the new version replaces the
+first time herdr runs it. A task that relaunches before that, such as right
+after a herdr restart, runs the previous version once, which works the same.
 
-herdr 0.9.5 installs each version in a new directory, so `plugin_root`
-changes, and removes the old one once nothing uses it. A task that was running
-during the upgrade registered the old directory's `bin/multiroot` to relaunch
-its agent and run its hooks, so it may not come back after a herdr restart.
-After upgrading, quit the agent in each running task and reopen it (`Enter` in
-the popup, or `multiroot reopen <workspace> <task>`), and point the
-[`PATH` link](#put-multiroot-on-your-path) at the new `plugin_root`.
+### Upgrading from 0.1.0
+
+0.1.0 recorded its own directory for relaunching agents and running their
+hooks, so its tasks may not come back after the herdr restart that removes
+that directory. Once, after upgrading from 0.1.0:
+
+1. Quit the agent in each running task, then reopen the task (`Enter` in the
+   popup, or `multiroot reopen <workspace> <task>`). Reopen only focuses an
+   agent that is still running, so quit it first. A Codex task reopened in its
+   own pane registers again with your next message.
+2. Point your [`PATH` link](#put-multiroot-on-your-path) at the stable copy.
+
+### Going back to an older version
+
+Installing an older tag works the same way: the copy follows the installed
+version. 0.1.0 does not know about the copy, though. It records its own
+directory again and leaves the copy as it was, so tasks you started under the
+newer version keep running the newer copy's hooks until you reopen them.
 
 ## Install from source
 
@@ -103,7 +126,9 @@ Run the same command again to update it.
 ## Develop with a linked checkout
 
 For development, link a checkout instead. herdr never runs the build for a
-linked plugin, so run `make build` after each change:
+linked plugin, so run `make build` after each change. The
+[stable copy](#put-multiroot-on-your-path) follows your build the next time
+herdr runs the plugin; running `./bin/multiroot` by hand does not replace it.
 
 ```sh
 git clone https://github.com/pvlltvk/herdr-multiroot.git
@@ -134,10 +159,11 @@ about multiroot's data directory. With the default XDG locations (use your
 |-----------|-------|
 | `~/.config/herdr/plugins/config/multiroot` | `workspaces/*.toml`, your workspace files |
 | `~/.local/state/herdr/plugins/multiroot` | `state.json` (tasks), `hook.log`, `claude-hooks.json`, lock files |
-| `~/.local/share/herdr/plugins/multiroot` | `worktrees/`, isolated tasks' worktrees |
+| `~/.local/share/herdr/plugins/multiroot` | `bin/multiroot`, the stable copy; `worktrees/`, isolated tasks' worktrees |
 
 Remove the config and state directories with `rm -rf` once you no longer need
-the workspace files.
+the workspace files, the data directory's `bin` once no task runs, and your
+`PATH` link.
 
 > [!WARNING]
 > Remove `worktrees/` only once every isolated task is finished, or after you

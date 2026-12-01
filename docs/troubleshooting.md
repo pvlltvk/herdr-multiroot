@@ -8,7 +8,7 @@ report form. Report a security problem privately instead (see
 
 The build found no prebuilt binary to use, and building from source needs Go
 1.27. A plain install from `main` usually builds from source: install a release
-tag instead (`herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.0`), or
+tag instead (`herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.1`), or
 install Go.
 
 ## The build fell back to Go, or failed, with a tag
@@ -50,9 +50,8 @@ A relaunch also fails when the workspace file or its `notes` file is gone.
 The other usual causes are in [agents.md](agents.md#resume-limits): a transcript
 that is gone, a Codex older than 0.167, a Codex task that has not had a
 message since it was reopened in its pane, an apostrophe in multiroot's
-install path, or herdr 0.9.1. A task that was running during an upgrade may
-not come back either; see
-[install.md](install.md#running-tasks-after-an-upgrade). In every case,
+paths, or herdr 0.9.1. A task started under 0.1.0 may not come back after an
+upgrade either; see [install.md](install.md#upgrading-from-010). In every case,
 `Enter` in the popup or `multiroot reopen <workspace> <task>` brings the task
 back.
 
