@@ -45,14 +45,24 @@ for a in "$@"; do
   [ "$prev" = "--resume" ] && session="$a"
   prev="$a"
 done
-if [ -n "$settings" ]; then
+fire() {
+  [ -n "$settings" ] || return 0
   hook=$(sed -n 's/.*"command": *"\(.*\)".*/\1/p' "$settings")
   transcript="$HOME/transcripts/$session.jsonl"
   mkdir -p "$HOME/transcripts" && : >> "$transcript"
-  printf '{"session_id":"%s","cwd":"%s","transcript_path":"%s","hook_event_name":"SessionStart","source":"startup"}' "$session" "$(pwd)" "$transcript" | sh -c "$hook"
-fi
+  printf '{"session_id":"%s","cwd":"%s","transcript_path":"%s","hook_event_name":"SessionStart","source":"%s"}' "$session" "$(pwd)" "$transcript" "$1" | sh -c "$hook"
+}
+fire startup
 echo "fake claude ready"
-while :; do sleep 1; done
+# A file at FAKE_CLAUDE_CLEAR acts as /clear: a new session, and the hook again.
+while :; do
+  sleep 1
+  if [ -n "$FAKE_CLAUDE_CLEAR" ] && [ -f "$FAKE_CLAUDE_CLEAR" ]; then
+    rm -f "$FAKE_CLAUDE_CLEAR"
+    session="clear-$$"
+    fire clear
+  fi
+done
 `
 
 // fakeCodex runs the SessionStart hook Codex is given through `-c hooks=…`,
@@ -201,6 +211,12 @@ func (e *env) path(parts ...string) string {
 
 func (e *env) workspacesDir() string {
 	return e.path("c", "herdr", "plugins", "config", "multiroot", "workspaces")
+}
+
+// stableCopy is where multiroot keeps the copy of itself that resume
+// commands and agent hooks run.
+func (e *env) stableCopy() string {
+	return e.path("d", "herdr", "plugins", "multiroot", "bin", "multiroot")
 }
 
 func (e *env) stateDir() string {

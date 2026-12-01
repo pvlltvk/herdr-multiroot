@@ -52,6 +52,7 @@ path = %q
 		t.Errorf("first codex args = %q, want -c hooks=…, --add-dir %s and no -C", first["arg"], web)
 	}
 
+	e.assertCodexHook(first["arg"])
 	if c := first["cwd"]; len(c) != 1 || c[0] != api {
 		t.Errorf("first codex cwd = %q, want %q", c, api)
 	}
@@ -84,6 +85,7 @@ path = %q
 	if !hasFlagWithPrefix(args, "-c", "hooks=") {
 		t.Errorf("codex args = %q, lack a -c hooks=… word", args)
 	}
+	e.assertCodexHook(args)
 	if !slices.Contains(got["env"], "MULTIROOT_TASK_ID="+tk.ID) {
 		t.Errorf("codex env lacks MULTIROOT_TASK_ID=%s", tk.ID)
 	}
@@ -96,4 +98,17 @@ func hasFlagWithPrefix(args []string, flag, prefix string) bool {
 		}
 	}
 	return false
+}
+
+// assertCodexHook checks that the hook Codex got through -c runs the stable
+// copy's session hook.
+func (e *env) assertCodexHook(args []string) {
+	e.t.Helper()
+	want := `command="` + e.stableCopy() + ` hook codex-session"`
+	for i := 0; i+1 < len(args); i++ {
+		if args[i] == "-c" && strings.HasPrefix(args[i+1], "hooks=") && strings.Contains(args[i+1], want) {
+			return
+		}
+	}
+	e.t.Errorf("codex args = %q, want a -c hooks=… word with %s", args, want)
 }
