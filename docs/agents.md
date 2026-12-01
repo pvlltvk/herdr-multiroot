@@ -82,9 +82,10 @@ passes 1 MiB. How to read the log is in
   message, not when it opens. A Codex task reopened in a new tab is registered
   at once; one reopened in its own pane is relaunched after a herdr restart
   only once you have sent a message. `Enter` reopens it either way.
-- herdr refuses a resume command with an apostrophe in it, so with multiroot
-  installed under such a path tasks are not relaunched after a restart; `Enter`
-  still reopens them.
+- herdr refuses a resume command with an apostrophe in it. multiroot records
+  its [stable copy](install.md#put-multiroot-on-your-path), or its own path
+  when the copy's path has an apostrophe (with a warning); when both have one,
+  tasks are not relaunched after a restart. `Enter` still reopens them.
 - herdr 0.9.1 cannot relaunch agents: tasks show `stopped` after a restart until
   you reopen them.
 - The agent, its hook and the relaunch find multiroot's state through the

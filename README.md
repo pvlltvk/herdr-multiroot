@@ -51,7 +51,7 @@ status, starting at the workspace you are in:
 ## Install
 
 ```sh
-herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.0
+herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.1
 ```
 
 herdr fetches that tag and builds the plugin, which downloads the release's
@@ -72,8 +72,8 @@ command = "multiroot.open"
 description = "multiroot workspaces"
 ```
 
-To use the CLI outside the popup, put `bin/multiroot` on your `PATH` (see
-[docs/install.md](docs/install.md#put-multiroot-on-your-path)). Upgrading,
+To use the CLI outside the popup, link multiroot's stable copy onto your
+`PATH` (see [docs/install.md](docs/install.md#put-multiroot-on-your-path)). Upgrading,
 installing from source, developing with a linked checkout and uninstalling are
 in [docs/install.md](docs/install.md) too.
 
