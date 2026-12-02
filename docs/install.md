@@ -75,10 +75,11 @@ the key binding's action, its event hooks), the copy is updated to the
 installed version. Your agents' session hooks and herdr's relaunch after a
 restart run that copy too.
 
-To use the CLI outside the popup, link the copy onto your `PATH`:
+To use the CLI outside the popup, link the copy onto your `PATH`. `-f`
+replaces a link you made for an earlier version:
 
 ```sh
-ln -s ~/.local/share/herdr/plugins/multiroot/bin/multiroot ~/.local/bin/multiroot
+ln -sfn "${XDG_DATA_HOME:-$HOME/.local/share}/herdr/plugins/multiroot/bin/multiroot" ~/.local/bin/multiroot
 ```
 
 The copy appears the first time herdr runs the plugin, for example when you
@@ -116,6 +117,12 @@ Installing an older tag works the same way: the copy follows the installed
 version. 0.1.0 does not know about the copy, though. It records its own
 directory again and leaves the copy as it was, so tasks you started under the
 newer version keep running the newer copy's hooks until you reopen them.
+
+Reopen those tasks from the popup, which runs 0.1.0. Your
+[`PATH` link](#put-multiroot-on-your-path) still runs the newer copy, which
+records itself again; to use 0.1.0 from a shell too, point the link at
+`bin/multiroot` in its directory (`plugin_root` in `herdr plugin list --json`)
+until you upgrade again.
 
 ## Install from source
 
