@@ -2,6 +2,7 @@ id = "multiroot"
 name = "multiroot"
 version = "0.1.1"
 min_herdr_version = "0.9.1"
+description = "Multi-repo workspaces: one coding agent per task, each in its own tab, optionally in per-repo worktrees"
 platforms = ["linux", "macos"]
 
 [[build]]
