@@ -59,6 +59,21 @@ func assertCopy(t *testing.T, dst string, want []byte) {
 	}
 }
 
+func assertSameMtime(t *testing.T, src, dst string) {
+	t.Helper()
+	a, err := os.Stat(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.Stat(dst)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.ModTime().Equal(b.ModTime()) {
+		t.Errorf("%s mtime = %v, want the source's %v", dst, b.ModTime(), a.ModTime())
+	}
+}
+
 // assertNoTemps checks that nothing but the copy is left in its dir.
 func assertNoTemps(t *testing.T, dst string) {
 	t.Helper()
@@ -209,13 +224,48 @@ func TestSyncLeavesEqualCopy(t *testing.T) {
 	if err := Sync(src, dst); err != nil {
 		t.Fatal(err)
 	}
-	fi, err := os.Stat(dst)
-	if err != nil {
+	if inode(t, dst) != before {
+		t.Errorf("an equal copy was rewritten: inode %d → %d", before, inode(t, dst))
+	}
+	assertCopy(t, dst, []byte("binary B"))
+	assertSameMtime(t, src, dst)
+}
+
+func TestCopiesTakeTheSourceMtime(t *testing.T) {
+	for name, keep := range map[string]func(src, dst string) error{"Sync": Sync, "Seed": Seed} {
+		t.Run(name, func(t *testing.T) {
+			src, dst := paths(t)
+			writeFile(t, src, []byte("binary B"), 0o755)
+			old := time.Now().Add(-time.Hour).Truncate(time.Second)
+			if err := os.Chtimes(src, old, old); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := keep(src, dst); err != nil {
+				t.Fatal(err)
+			}
+			assertSameMtime(t, src, dst)
+		})
+	}
+}
+
+// Every copy carries its source's mtime, so a copy of the same size and
+// mtime is current without reading either binary.
+func TestSyncTrustsSizeAndMtime(t *testing.T) {
+	src, dst := paths(t)
+	writeFile(t, src, []byte("binary B"), 0o755)
+	writeFile(t, dst, []byte("binary X"), 0o755)
+	old := time.Now().Add(-time.Hour).Truncate(time.Second)
+	for _, p := range []string{src, dst} {
+		if err := os.Chtimes(p, old, old); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if err := Sync(src, dst); err != nil {
 		t.Fatal(err)
 	}
-	if inode(t, dst) != before || !fi.ModTime().Equal(old) {
-		t.Errorf("an equal copy was rewritten: inode %d → %d, mtime %v → %v", before, inode(t, dst), old, fi.ModTime())
-	}
+	assertCopy(t, dst, []byte("binary X"))
 }
 
 func TestSyncReplacesASymlink(t *testing.T) {
