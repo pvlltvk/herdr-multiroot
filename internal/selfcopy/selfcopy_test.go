@@ -164,7 +164,7 @@ func TestSeedNeverOverwritesACopyPublishedMeanwhile(t *testing.T) {
 
 func TestSyncReplacesDifferentCopy(t *testing.T) {
 	for name, old := range map[string][]byte{
-		"other size": []byte("binary A"),
+		"other size": []byte("binary A, older"),
 		"same size":  []byte("binary X"),
 	} {
 		t.Run(name, func(t *testing.T) {
