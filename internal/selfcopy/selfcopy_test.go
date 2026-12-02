@@ -218,6 +218,114 @@ func TestSyncLeavesEqualCopy(t *testing.T) {
 	}
 }
 
+func TestSyncReplacesASymlink(t *testing.T) {
+	for name, target := range map[string]bool{"to an install": true, "dangling": false} {
+		t.Run(name, func(t *testing.T) {
+			src, dst := paths(t)
+			writeFile(t, src, []byte("binary B"), 0o755)
+			install := filepath.Join(t.TempDir(), "multiroot")
+			if target {
+				writeFile(t, install, []byte("binary B"), 0o755)
+			}
+			if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(install, dst); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := Sync(src, dst); err != nil {
+				t.Fatal(err)
+			}
+			fi, err := os.Lstat(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !fi.Mode().IsRegular() {
+				t.Errorf("%s is %v, want a regular file", dst, fi.Mode())
+			}
+			assertCopy(t, dst, []byte("binary B"))
+			if target {
+				assertCopy(t, install, []byte("binary B"))
+			}
+		})
+	}
+}
+
+// unusableEntries makes, at dst, each thing that is not a copy multiroot can
+// run or record.
+var unusableEntries = map[string]func(t *testing.T, dst string){
+	"directory": func(t *testing.T, dst string) {
+		t.Helper()
+		writeFile(t, filepath.Join(dst, "keep"), []byte("x"), 0o644)
+	},
+	"not executable": func(t *testing.T, dst string) {
+		t.Helper()
+		writeFile(t, dst, []byte("binary A"), 0o644)
+	},
+	"dangling symlink": func(t *testing.T, dst string) {
+		t.Helper()
+		symlink(t, filepath.Join(t.TempDir(), "gone"), dst)
+	},
+	"symlink to an install": func(t *testing.T, dst string) {
+		t.Helper()
+		install := filepath.Join(t.TempDir(), "multiroot")
+		writeFile(t, install, []byte("binary A"), 0o755)
+		symlink(t, install, dst)
+	},
+}
+
+func symlink(t *testing.T, target, link string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(link), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestSeedRefusesAnUnusableEntry(t *testing.T) {
+	for name, makeEntry := range unusableEntries {
+		t.Run(name, func(t *testing.T) {
+			src, dst := paths(t)
+			writeFile(t, src, []byte("binary B"), 0o755)
+			makeEntry(t, dst)
+			before, err := os.Lstat(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			if err := Seed(src, dst); err == nil {
+				t.Fatal("Seed accepted an entry it cannot use")
+			}
+			after, err := os.Lstat(dst)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !os.SameFile(before, after) || before.Mode() != after.Mode() {
+				t.Errorf("Seed changed the entry: %v → %v", before.Mode(), after.Mode())
+			}
+		})
+	}
+}
+
+func TestSeedRefusesAnUnusableEntryMadeMeanwhile(t *testing.T) {
+	src, dst := paths(t)
+	writeFile(t, src, []byte("binary B"), 0o755)
+	reached, release := pauseAt(t, "seed")
+	defer release()
+
+	done := make(chan error, 1)
+	go func() { done <- Seed(src, dst) }()
+	waitPaused(t, reached, done)
+	writeFile(t, dst, []byte("binary A"), 0o644)
+	release()
+	if err := <-done; err == nil {
+		t.Fatal("Seed accepted a non-executable file made meanwhile")
+	}
+}
+
 func TestSyncFixesANonExecutableCopy(t *testing.T) {
 	src, dst := paths(t)
 	writeFile(t, src, []byte("binary B"), 0o755)

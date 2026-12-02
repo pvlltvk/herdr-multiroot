@@ -21,21 +21,25 @@ var beforePublish = func(string) {}
 // Path is the copy's path under the plugin's data dir.
 func Path(dataDir string) string { return filepath.Join(dataDir, "bin", "multiroot") }
 
-// Sync makes dst an executable copy of src, replacing a copy whose content
-// or mode differs. The replacement is a new file renamed over dst, so a
+// Sync makes dst an executable copy of src, replacing anything else there,
+// a symlink included. The replacement is a new file renamed over dst, so a
 // running copy keeps its file and no reader sees a partial one.
 func Sync(src, dst string) error {
-	cur, err := os.Stat(dst)
+	cur, err := os.Lstat(dst)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 	case err != nil:
 		return err
 	default:
-		if same, err := isSelf(src, cur); err != nil || same {
+		srcInfo, err := os.Stat(src)
+		if err != nil {
 			return err
 		}
-		if cur.Mode().IsRegular() && cur.Mode().Perm() == 0o755 {
-			if equal, err := sameContent(src, dst, cur.Size()); err != nil || equal {
+		if os.SameFile(srcInfo, cur) {
+			return nil
+		}
+		if usable(cur) {
+			if equal, err := sameContent(src, dst, srcInfo.Size(), cur.Size()); err != nil || equal {
 				return err
 			}
 		}
@@ -54,9 +58,13 @@ func Sync(src, dst string) error {
 
 // Seed makes dst an executable copy of src only when dst does not exist. It
 // publishes by hard link, which fails if a copy appeared meanwhile, so it
-// never replaces a copy another run made.
+// never replaces a copy another run made. An entry at dst that is not an
+// executable file, a symlink included, is an error: it is not replaced and
+// cannot be recorded.
 func Seed(src, dst string) error {
-	if _, err := os.Lstat(dst); err == nil || !errors.Is(err, fs.ErrNotExist) {
+	if _, err := os.Lstat(dst); err == nil {
+		return checkUsable(dst)
+	} else if !errors.Is(err, fs.ErrNotExist) {
 		return err
 	}
 	tmp, err := writeTemp(src, dst)
@@ -65,28 +73,32 @@ func Seed(src, dst string) error {
 	}
 	defer func() { _ = os.Remove(tmp) }()
 	beforePublish("seed")
-	if err := os.Link(tmp, dst); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := os.Link(tmp, dst); errors.Is(err, fs.ErrExist) {
+		return checkUsable(dst)
+	} else if err != nil {
 		return err
 	}
 	return nil
 }
 
-func isSelf(src string, cur fs.FileInfo) (bool, error) {
-	fi, err := os.Stat(src)
+// usable reports whether fi, from Lstat, is a copy multiroot can record:
+// an executable file of its own, not a link that may lead into an install.
+func usable(fi fs.FileInfo) bool { return fi.Mode().IsRegular() && fi.Mode().Perm() == 0o755 }
+
+func checkUsable(dst string) error {
+	fi, err := os.Lstat(dst)
 	if err != nil {
-		return false, err
+		return err
 	}
-	return os.SameFile(fi, cur), nil
+	if !usable(fi) {
+		return fmt.Errorf("%s is not an executable file (%v)", dst, fi.Mode())
+	}
+	return nil
 }
 
-// sameContent compares src with dst, whose size is dstSize, stopping at
-// the first difference: most runs find the copy current.
-func sameContent(src, dst string, dstSize int64) (bool, error) {
-	fi, err := os.Stat(src)
-	if err != nil {
-		return false, err
-	}
-	if fi.Size() != dstSize {
+// sameContent compares src with dst, stopping at the first difference.
+func sameContent(src, dst string, srcSize, dstSize int64) (bool, error) {
+	if srcSize != dstSize {
 		return false, nil
 	}
 	a, err := os.Open(src)
