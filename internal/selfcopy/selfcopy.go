@@ -23,7 +23,9 @@ func Path(dataDir string) string { return filepath.Join(dataDir, "bin", "multiro
 
 // Sync makes dst an executable copy of src, replacing anything else there,
 // a symlink included. The replacement is a new file renamed over dst, so a
-// running copy keeps its file and no reader sees a partial one.
+// running copy keeps its file and no reader sees a partial one. A copy
+// takes its source's mtime, so a copy of the same size and mtime is taken
+// as current without reading either binary.
 func Sync(src, dst string) error {
 	cur, err := os.Lstat(dst)
 	switch {
@@ -39,8 +41,15 @@ func Sync(src, dst string) error {
 			return nil
 		}
 		if usable(cur) {
-			if equal, err := sameContent(src, dst, srcInfo.Size(), cur.Size()); err != nil || equal {
+			if srcInfo.Size() == cur.Size() && srcInfo.ModTime().Equal(cur.ModTime()) {
+				return nil
+			}
+			equal, err := sameContent(src, dst, srcInfo.Size(), cur.Size())
+			if err != nil {
 				return err
+			}
+			if equal {
+				return os.Chtimes(dst, srcInfo.ModTime(), srcInfo.ModTime())
 			}
 		}
 	}
@@ -141,6 +150,10 @@ func writeTemp(src, dst string) (path string, err error) {
 		return "", err
 	}
 	defer func() { _ = in.Close() }()
+	srcInfo, err := in.Stat()
+	if err != nil {
+		return "", err
+	}
 	out, err := os.CreateTemp(dir, "."+filepath.Base(dst)+".*")
 	if err != nil {
 		return "", err
@@ -161,6 +174,9 @@ func writeTemp(src, dst string) (path string, err error) {
 		return "", err
 	}
 	if err := out.Close(); err != nil {
+		return "", err
+	}
+	if err := os.Chtimes(out.Name(), srcInfo.ModTime(), srcInfo.ModTime()); err != nil {
 		return "", err
 	}
 	return out.Name(), nil
