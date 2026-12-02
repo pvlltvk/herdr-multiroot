@@ -32,6 +32,11 @@ func thisBinary(t *testing.T) (path string, content []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// selfPath resolves symlinks, as macOS's /var -> /private/var needs.
+	path, err = filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
 	content, err = os.ReadFile(path)
 	if err != nil {
 		t.Fatal(err)
