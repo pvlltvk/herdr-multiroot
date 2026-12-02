@@ -26,13 +26,14 @@ func (e *env) linkPlugin() {
 // linked from dir; the binary runs as dir/bin/multiroot.real.
 func (e *env) linkPluginAt(dir, bin string) {
 	e.t.Helper()
-	e.writePlugin(dir, bin)
+	e.writePlugin(dir, bin, "")
 	e.herdrCmd("plugin", "link", dir)
 }
 
 // writePlugin lays out a plugin dir with the manifest and the binary at bin,
-// behind a wrapper that logs each run.
-func (e *env) writePlugin(dir, bin string) {
+// behind a wrapper that logs each run and, while a file exists at gate, holds
+// it before the binary starts.
+func (e *env) writePlugin(dir, bin, gate string) {
 	t := e.t
 	t.Helper()
 	if err := os.MkdirAll(filepath.Join(dir, "bin"), 0o755); err != nil {
@@ -52,7 +53,11 @@ func (e *env) writePlugin(dir, bin string) {
 	if err := os.WriteFile(filepath.Join(dir, "bin", "multiroot.real"), content, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	wrapper := "#!/bin/sh\necho \"args=$*\" >> '" + e.pluginLog() + "'\nexec \"$0.real\" \"$@\"\n"
+	wrapper := "#!/bin/sh\necho \"args=$*\" >> '" + e.pluginLog() + "'\n"
+	if gate != "" {
+		wrapper += "while [ -e '" + gate + "' ]; do sleep 0.1; done\n"
+	}
+	wrapper += "exec \"$0.real\" \"$@\"\n"
 	if err := os.WriteFile(filepath.Join(dir, "bin", "multiroot"), []byte(wrapper), 0o755); err != nil {
 		t.Fatal(err)
 	}

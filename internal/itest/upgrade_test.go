@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -85,7 +86,8 @@ func (e *env) resumeArgvs() [][]string {
 // TestUpgradeKeepsRunningTasks upgrades the plugin under a running task the
 // way herdr 0.9.5 does when its server runs: install B replaces install A,
 // whose directory herdr removes when it starts again and resumes the task's
-// agent. Nothing from B runs before that restart.
+// agent. B's runs are held until the agent has resumed, so the relaunch
+// works from A's copy, as it does when it comes before B's first run.
 func TestUpgradeKeepsRunningTasks(t *testing.T) {
 	e := newEnv(t)
 	v, err := e.herdr.Version(t.Context())
@@ -119,6 +121,7 @@ path = %q
 	eventually(t, 15*time.Second, "the worker to register the resume command", func() bool {
 		return strings.Contains(e.hookLog(), registered)
 	})
+	registrations := strings.Count(e.hookLog(), registered)
 	stored := e.state().Tasks[0].AgentSessionID
 	if stored == "" {
 		t.Fatal("no session id stored once the resume command is registered")
@@ -132,7 +135,12 @@ path = %q
 	// herdr records an upgrade as the plugin's new root in its registry;
 	// with the server down, nothing from B can run before the restart.
 	installB := e.path("installB")
-	e.writePlugin(installB, binB)
+	gate := e.path("hold-b")
+	if err := os.WriteFile(gate, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Remove(gate) })
+	e.writePlugin(installB, binB, gate)
 	registry := e.path("c", "herdr", "plugins.json")
 	b, err := os.ReadFile(registry)
 	if err != nil {
@@ -161,18 +169,47 @@ path = %q
 	if !containsPair(got["arg"], "--resume", stored) {
 		t.Errorf("claude args = %q, want --resume %s", got["arg"], stored)
 	}
-	eventually(t, 20*time.Second, "B's startup hook to sync the stable copy", func() bool {
+	eventually(t, 15*time.Second, "the worker to register the resumed session", func() bool {
+		return strings.Count(e.hookLog(), registered) > registrations
+	})
+	resumedSeq := lastSeq(t, e.hookLog(), registered)
+	assertSameFile(t, e.stableCopy(), binPath)
+
+	if err := os.Remove(gate); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, 20*time.Second, "B's runs to sync the stable copy", func() bool {
 		return sameBytes(e.stableCopy(), binB)
 	})
 
-	before := strings.Count(e.hookLog(), registered)
 	if err := os.WriteFile(clearFile, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	eventually(t, 20*time.Second, "the hook to store the session after /clear", func() bool {
 		return strings.HasPrefix(e.state().Tasks[0].AgentSessionID, "clear-")
 	})
-	eventually(t, 15*time.Second, "the worker to register the new session", func() bool {
-		return strings.Count(e.hookLog(), registered) > before
+	eventually(t, 15*time.Second, "the worker to register the session after /clear", func() bool {
+		log := e.hookLog()
+		i := strings.Index(log, "stored session clear-")
+		return i >= 0 && strings.Contains(log[i:], registered)
 	})
+	if seq := lastSeq(t, e.hookLog(), registered); seq <= resumedSeq {
+		t.Errorf("the session after /clear registered with seq=%d, want more than the resumed session's %d", seq, resumedSeq)
+	}
+}
+
+// lastSeq is the seq of the last line in log that has prefix, which ends
+// in "seq=".
+func lastSeq(t *testing.T, log, prefix string) int {
+	t.Helper()
+	i := strings.LastIndex(log, prefix)
+	if i < 0 {
+		t.Fatalf("no %q in the hook log", prefix)
+	}
+	rest, _, _ := strings.Cut(log[i+len(prefix):], "\n")
+	seq, err := strconv.Atoi(strings.TrimSpace(rest))
+	if err != nil {
+		t.Fatalf("hook log line %q: %v", prefix+rest, err)
+	}
+	return seq
 }
