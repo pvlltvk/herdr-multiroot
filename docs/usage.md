@@ -24,6 +24,8 @@ refer to a workspace file that is gone; finish those tasks.
 
 ### Keys
 
+The footer lists the keys that work on the selected row; `F` and `R` on a workspace row only say to select a task.
+
 | Key | |
 |-----|-|
 | `Enter` | open the workspace in herdr, or go to the task's tab; a task whose tab is closed or whose agent has stopped is reopened, in its conversation when it is known |

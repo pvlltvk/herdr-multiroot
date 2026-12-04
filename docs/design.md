@@ -235,6 +235,8 @@ Workspaces are sorted by name (a workspace whose file is gone but that still has
 
 Details of the selected row sit beside the tree when the popup is at least 100 columns wide, below it otherwise (the tree then takes the lines its rows need, up to half): for a workspace, its repos with path, branch, `*` for uncommitted changes or `missing` (`task.RepoStates`, read when the row is selected, not polled); for a task, agent, isolation, status, branch, dirs and the last lines of its root pane (`herdr pane read <pane> --lines 20`), read every second for the selected task only. A closed task shows `tab closed — Enter to reopen · R fresh · F to finish`, a stopped one `agent stopped — Enter to reopen · R fresh` above its pane preview. Everything fits the popup: the tree and the forms scroll with `↑/↓ more` markers.
 
+The footer lists the keys that work on the selected row (workspace, live task, closed or stopped task, workspace whose file is gone, no workspaces), dropping keys from its end on a narrow popup before `? help · q quit` is cut. `F` and `R` on a workspace row show a notice (select one of its tasks, or it has none) and never act on all of its tasks.
+
 Keys:
 
 - `Enter` — workspace: open/focus it (`multiroot open`); task: `Manager.Reopen` (see "Reopening a task"), which focuses a running task and brings back a closed or stopped one, so a row shown as running whose agent has exited meanwhile is reopened rather than focused on a bare shell. While it runs the popup shows `Reopening <task>…`; success focuses the task and closes the popup, warnings are shown until a key (which focuses the task and closes it), an error is shown and the popup stays.
