@@ -173,7 +173,7 @@ func TestFinishIsolated_CleanNotesSingularForOneCommit(t *testing.T) {
 func copyEnv(t *testing.T) *isolateEnv {
 	t.Helper()
 	api, web := initRepo(t, "api"), initRepo(t, "web")
-	commitFile(t, api, ".gitignore", ".env\n")
+	commitFile(t, api, ".gitignore", ".env\n*.out\nbuild/\n")
 	writeFile(t, filepath.Join(api, ".env"), "SECRET=1\n")
 	writeFile(t, filepath.Join(api, "config", "a.json"), `{"a":1}`)
 	if err := os.Symlink(".env", filepath.Join(api, "link")); err != nil {
@@ -337,6 +337,7 @@ func TestFinishIsolated_DirtyRefusesAndChangesNothing(t *testing.T) {
 		{"untracked file next to a copied file", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, ".env.local"), "x\n") }, ".env.local"},
 		{"new file in a copied directory", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, "config", "new.json"), "{}") }, "config/new.json"},
 		{"edited copied file that git ignores", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, ".env"), "SECRET=2\n") }, ".env"},
+		{"ignored file outside the copy entries", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, "web", "data.out"), "x\n") }, "web/data.out (ignored)"},
 		{"edited copied file in a copied directory", func(t *testing.T, wt string) { t.Helper(); writeFile(t, filepath.Join(wt, "config", "a.json"), "{}") }, "config/a.json"},
 		{"commit on a detached HEAD", func(t *testing.T, wt string) {
 			t.Helper()
@@ -442,6 +443,7 @@ func TestFinishIsolated_ForceSavesWhatItDiscardsUnderABackupRef(t *testing.T) {
 	writeFile(t, filepath.Join(wt, "README.md"), "edited\n")
 	writeFile(t, filepath.Join(wt, "new.txt"), "new\n")
 	writeFile(t, filepath.Join(wt, ".env"), "SECRET=2\n")
+	writeFile(t, filepath.Join(wt, "build", "data.js"), "ignored\n")
 
 	res, err := e.finish(true)
 	if err != nil {
@@ -456,7 +458,7 @@ func TestFinishIsolated_ForceSavesWhatItDiscardsUnderABackupRef(t *testing.T) {
 	if got := runGit(t, e.ws.Repos[0].Path, "rev-parse", ref+"^"); got != detached {
 		t.Errorf("backup parent = %s, want the detached commit %s", got, detached)
 	}
-	for path, want := range map[string]string{"README.md": "edited", "new.txt": "new", ".env": "SECRET=2", "detached.txt": "on no branch"} {
+	for path, want := range map[string]string{"README.md": "edited", "new.txt": "new", ".env": "SECRET=2", "build/data.js": "ignored", "detached.txt": "on no branch"} {
 		if got := runGit(t, e.ws.Repos[0].Path, "show", ref+":"+path); got != want {
 			t.Errorf("%s in backup = %q, want %q", path, got, want)
 		}

@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -83,7 +84,13 @@ func output(ctx context.Context, dir string, args ...string) ([]byte, error) {
 
 // outputEnv is output with env added to git's environment.
 func outputEnv(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
+	return outputStdin(ctx, dir, env, nil, args...)
+}
+
+// outputStdin is outputEnv with stdin as git's standard input.
+func outputStdin(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) ([]byte, error) {
 	cmd := command(ctx, dir, args...)
+	cmd.Stdin = stdin
 	if env != nil {
 		cmd.Env = append(cmd.Env, env...)
 	}
@@ -207,6 +214,25 @@ func SetRef(ctx context.Context, repo, ref, sha string) error {
 	return err
 }
 
+// IgnoredFiles lists the files in dir that git ignores, one path per file.
+func IgnoredFiles(ctx context.Context, dir string) ([]string, error) {
+	out, err := output(ctx, dir, "ls-files", "-z", "--others", "--ignored", "--exclude-standard")
+	if err != nil {
+		return nil, err
+	}
+	return splitNUL(out), nil
+}
+
+func splitNUL(out []byte) []string {
+	var files []string
+	for f := range strings.SplitSeq(string(out), "\x00") {
+		if f != "" {
+			files = append(files, f)
+		}
+	}
+	return files
+}
+
 // UntrackedFiles lists the untracked files under paths in dir, ignored
 // ones included. Paths are taken literally, not as patterns.
 func UntrackedFiles(ctx context.Context, dir string, paths []string) ([]string, error) {
@@ -219,13 +245,7 @@ func UntrackedFiles(ctx context.Context, dir string, paths []string) ([]string, 
 	if err != nil {
 		return nil, err
 	}
-	var files []string
-	for f := range strings.SplitSeq(string(out), "\x00") {
-		if f != "" {
-			files = append(files, f)
-		}
-	}
-	return files, nil
+	return splitNUL(out), nil
 }
 
 // UnbranchedCommits counts the commits reachable from dir's HEAD but from no
@@ -252,16 +272,19 @@ func Snapshot(ctx context.Context, dir string, ignored []string, message string)
 		"GIT_AUTHOR_NAME=multiroot", "GIT_AUTHOR_EMAIL=multiroot@localhost",
 		"GIT_COMMITTER_NAME=multiroot", "GIT_COMMITTER_EMAIL=multiroot@localhost",
 	}
-	steps := [][]string{{"read-tree", "HEAD"}, {"add", "--all"}}
-	if len(ignored) > 0 {
-		add := []string{"add", "--force", "--"}
-		for _, p := range ignored {
-			add = append(add, ":(literal)"+p)
-		}
-		steps = append(steps, add)
-	}
-	for _, args := range steps {
+	for _, args := range [][]string{{"read-tree", "HEAD"}, {"add", "--all"}} {
 		if _, err := outputEnv(ctx, dir, env, args...); err != nil {
+			return "", err
+		}
+	}
+	if len(ignored) > 0 {
+		// Paths on stdin, not as pathspecs: matching tens of thousands of
+		// pathspecs is quadratic, and the command line has a size limit.
+		var paths strings.Builder
+		for _, p := range ignored {
+			paths.WriteString(p + "\x00")
+		}
+		if _, err := outputStdin(ctx, dir, env, strings.NewReader(paths.String()), "update-index", "--add", "-z", "--stdin"); err != nil {
 			return "", err
 		}
 	}

@@ -100,6 +100,12 @@ setup = ["test -f ../api/done1 && touch ../api/done2"]
 		}
 	}
 
+	// Finish refuses on the ignored markers too.
+	for _, f := range []string{"done1", "done2"} {
+		if err := os.Remove(filepath.Join(wtAPI, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
 	e.git(wtWeb, "commit", "-q", "--allow-empty", "-m", "work")
 	stdout := e.mustMultiroot("finish", "shop", "t1")
 	if !strings.Contains(stdout, "kept branch multiroot/shop/t1 in web (1 commit)") {
