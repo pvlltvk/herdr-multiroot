@@ -3,6 +3,7 @@ package gitx
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -318,6 +319,39 @@ func TestUntrackedFiles(t *testing.T) {
 	}
 	if want := []string{".env", "config/a.json"}; !slices.Equal(got, want) {
 		t.Errorf("UntrackedFiles = %q, want %q (ignored included, patterns taken literally)", got, want)
+	}
+}
+
+func TestIgnoredFiles(t *testing.T) {
+	repo := repoIgnoringEnv(t)
+	write(t, filepath.Join(repo, ".env"), "x")
+	write(t, filepath.Join(repo, "a", "b.log"), "x")
+	write(t, filepath.Join(repo, "other.txt"), "x")
+
+	got, err := IgnoredFiles(context.Background(), repo)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{".env", "a/b.log"}; !slices.Equal(got, want) {
+		t.Errorf("IgnoredFiles = %q, want %q (each file, untracked ones left out)", got, want)
+	}
+}
+
+func TestSnapshotManyIgnoredFiles(t *testing.T) {
+	repo := repoIgnoringEnv(t)
+	var files []string
+	for i := range 3000 {
+		name := fmt.Sprintf("dir-with-a-long-name-%d/file-with-a-long-name-%d.log", i%50, i)
+		write(t, filepath.Join(repo, name), "x")
+		files = append(files, name)
+	}
+
+	sha, err := Snapshot(context.Background(), repo, files, "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := git(t, repo, "ls-tree", "-r", "--name-only", sha); strings.Count(got, "\n")+1 < len(files) {
+		t.Errorf("snapshot has %d lines, want at least %d files", strings.Count(got, "\n")+1, len(files))
 	}
 }
 

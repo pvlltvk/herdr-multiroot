@@ -29,8 +29,7 @@ status, starting at the workspace you are in:
 - Isolated tasks: a git worktree per repo on one task branch, with files to
   copy in and setup commands to run before the agent starts.
 - A careful finish: it refuses while a worktree has uncommitted or untracked
-  work, and backs it up before a forced finish; files git ignores are not
-  kept (see [docs/usage.md](docs/usage.md#finish-a-task)).
+  work, ignored files included, and backs it up before a forced finish (see [docs/usage.md](docs/usage.md#finish-a-task)).
 - Resume and reopen: a task comes back in its conversation, by itself after a
   herdr restart.
 - herdr sidebar fields with every repo's branch and an isolated task's work.

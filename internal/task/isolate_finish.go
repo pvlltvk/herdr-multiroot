@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -28,6 +29,7 @@ type taskWorktree struct {
 	exists  bool
 	changed []string // uncommitted files, unchanged copied files left out
 	copies  []string // the changed files under the repo's copy entries
+	ignored []string // files git ignores outside the copy entries
 	loose   int      // commits reachable from the worktree's HEAD only
 	tip     string   // the task branch's commit; empty when there is no branch
 	commits int      // the branch's commits beyond its base; -1 when the base is unknown
@@ -55,7 +57,7 @@ func (m *Manager) inspectWorktrees(ctx context.Context, t Task) ([]taskWorktree,
 			if wt.git, err = gitx.CommonDir(ctx, dir); err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", wt.name, err)
 			}
-			if wt.changed, wt.copies, err = changedFiles(ctx, wt, r); err != nil {
+			if wt.changed, wt.copies, wt.ignored, err = changedFiles(ctx, wt, r); err != nil {
 				return nil, nil, fmt.Errorf("%s: %w", wt.name, err)
 			}
 			if wt.loose, err = gitx.UnbranchedCommits(ctx, dir); err != nil {
@@ -116,13 +118,14 @@ func inspectBranch(ctx context.Context, t Task, wt *taskWorktree) error {
 }
 
 // changedFiles lists the worktree's uncommitted files, and separately the
-// ones under the repo's copy entries. Copied files count only once they
-// differ from the repo's checkout; they are compared whether or not git
-// ignores them, since git status does not show ignored files.
-func changedFiles(ctx context.Context, wt taskWorktree, r workspace.Repo) (files, copies []string, err error) {
+// ones under the repo's copy entries and the ignored ones outside them.
+// Copied files count only once they differ from the repo's checkout; they
+// are compared whether or not git ignores them, since git status does not
+// show ignored files.
+func changedFiles(ctx context.Context, wt taskWorktree, r workspace.Repo) (files, copies, ignored []string, err error) {
 	changes, err := gitx.StatusChanges(ctx, wt.path)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	files = changes.Tracked
 	for _, p := range changes.Untracked {
@@ -130,23 +133,33 @@ func changedFiles(ctx context.Context, wt taskWorktree, r workspace.Repo) (files
 			files = append(files, p)
 		}
 	}
+	all, err := gitx.IgnoredFiles(ctx, wt.path)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	for _, p := range all {
+		if !underCopyEntry(p, r.Copy) {
+			ignored = append(ignored, p)
+		}
+	}
+	files = append(files, ignored...)
 	if len(r.Copy) == 0 {
-		return files, nil, nil
+		return files, nil, ignored, nil
 	}
 	source, err := r.Dir()
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	untracked, err := gitx.UntrackedFiles(ctx, wt.path, r.Copy)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	for _, p := range untracked {
 		if !sameFile(filepath.Join(source, p), filepath.Join(wt.path, p)) {
 			copies = append(copies, p)
 		}
 	}
-	return append(files, copies...), copies, nil
+	return append(files, copies...), copies, ignored, nil
 }
 
 // sameFile reports whether two paths are both symlinks to the same target
@@ -191,6 +204,9 @@ func uncommittedError(wts []taskWorktree) error {
 				break
 			}
 			fmt.Fprintf(&b, "\n  %s", displayName(f))
+			if slices.Contains(wt.ignored, f) {
+				b.WriteString(" (ignored)")
+			}
 		}
 	}
 	if b.Len() == 0 {
@@ -221,7 +237,7 @@ func backupWorktrees(ctx context.Context, t Task, wts []taskWorktree, now time.T
 		var sha string
 		var err error
 		if len(wt.changed) > 0 {
-			sha, err = gitx.Snapshot(ctx, wt.path, wt.copies, fmt.Sprintf("multiroot: work left in %s/%s", t.Workspace, t.Name))
+			sha, err = gitx.Snapshot(ctx, wt.path, slices.Concat(wt.copies, wt.ignored), fmt.Sprintf("multiroot: work left in %s/%s", t.Workspace, t.Name))
 		} else {
 			sha, err = gitx.ResolveCommit(ctx, wt.path, "HEAD")
 		}

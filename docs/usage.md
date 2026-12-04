@@ -170,9 +170,9 @@ kept (finish says so); a branch with nothing new is deleted. If a worktree
 cannot be removed, the task is kept so that finish can run again.
 
 Finish refuses while the agent is working or blocked, and, for an isolated
-task, while a worktree has uncommitted work: changed or new files (copied
-files count once they differ from the original, even when git ignores them)
-or commits on a detached HEAD. It lists them.
+task, while a worktree has uncommitted work: changed or new files, files git
+ignores (copied files count once they differ from the original), or commits
+on a detached HEAD. It lists them, marking ignored files `(ignored)`.
 
 Forcing it (`--force`, or answering y to the popup's second question)
 finishes anyway after saving that work as a commit under
@@ -180,11 +180,12 @@ finishes anyway after saving that work as a commit under
 (`git for-each-ref refs/multiroot-backup` lists them; `git branch <name>
 <ref>` gets one back). It never deletes a branch with commits.
 
-Finish sees only what `git status` shows, plus the `copy` files that changed.
-Other files git ignores, such as an ignored `.env.local`, a local database or
-build output the agent made, neither make finish refuse nor go into the
-backup, and are deleted with the worktree. Add such files to the repo's
-`copy` entries, or move them out of the worktree, before you finish.
+Files git ignores count like any other work: an ignored `.env.local`, a local
+database or build output the agent made makes finish refuse, and `--force`
+puts it in the backup. That includes directories such as `node_modules` or
+`dist`, so a worktree with them always needs `--force` (or a cleanup first,
+for example `git clean -fdX`, which deletes the ignored files), and the
+backup holds them all.
 
 ## Resume and reopen
 
