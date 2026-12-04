@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -481,7 +482,10 @@ func (m *treeModel) press(k tea.KeyPressMsg) tea.Cmd {
 	case "F":
 		return m.askFinish()
 	case "R":
-		if ts, ok := m.selectedTask(); ok && m.opts.Reopen != nil {
+		ts, ok := m.selectedTask()
+		if !ok {
+			m.explainTaskKey("R reopens a task")
+		} else if m.opts.Reopen != nil {
 			return m.reopen(ts, true)
 		}
 	case "n":
@@ -543,7 +547,11 @@ func (m *treeModel) remove() tea.Cmd {
 // its tab and the agent with it.
 func (m *treeModel) askFinish() tea.Cmd {
 	ts, ok := m.selectedTask()
-	if !ok || m.opts.Finish == nil {
+	if !ok {
+		m.explainTaskKey("F finishes a task")
+		return nil
+	}
+	if m.opts.Finish == nil {
 		return nil
 	}
 	m.prompt = &prompt{
@@ -551,6 +559,20 @@ func (m *treeModel) askFinish() tea.Cmd {
 		yes:  func() tea.Cmd { return m.finish(ts, false) },
 	}
 	return nil
+}
+
+// explainTaskKey tells why a task key did nothing on the selected workspace
+// row.
+func (m *treeModel) explainTaskKey(what string) {
+	if len(m.rows) == 0 {
+		return
+	}
+	v := m.views[m.rows[m.cursor].ws]
+	if len(v.Tasks) == 0 {
+		m.setNotice(v.Workspace.Name + " has no tasks.")
+		return
+	}
+	m.setNotice(fmt.Sprintf("%s: select one of %s's tasks.", what, v.Workspace.Name))
 }
 
 func (m *treeModel) finish(ts task.Status, force bool) tea.Cmd {
@@ -827,8 +849,42 @@ func (m *treeModel) View() tea.View {
 	if m.notice != "" {
 		out = append(out, m.notice)
 	}
-	out = append(out, "enter open · s start · F finish · ? help · q quit")
+	out = append(out, m.footer())
 	return tea.NewView(m.fitLines(strings.Join(out, "\n")))
+}
+
+// footer lists the keys that work on the selected row. Keys are dropped from
+// the end of the list before the popup's width would cut off help and quit.
+func (m *treeModel) footer() string {
+	var keys []string
+	switch {
+	case len(m.rows) == 0:
+		if m.loaded {
+			keys = []string{"n new", "i import"}
+		}
+	case m.rows[m.cursor].task < 0:
+		if m.views[m.rows[m.cursor].ws].Missing {
+			keys = []string{"select a task to finish it"}
+		} else {
+			keys = []string{"enter open", "s start", "e edit", "d delete"}
+		}
+	default:
+		r := m.rows[m.cursor]
+		v := m.views[r.ws]
+		keys = []string{"enter go to", "F finish"}
+		if v.Tasks[r.task].Status == task.StatusClosed || v.Tasks[r.task].Status == task.StatusStopped {
+			keys = []string{"enter reopen", "R fresh", "F finish"}
+		} else if !v.Missing {
+			keys = append(keys, "s start")
+		}
+	}
+	for {
+		line := strings.Join(append(slices.Clone(keys), "? help", "q quit"), " · ")
+		if len(keys) == 0 || utf8.RuneCountInString(line) <= m.width {
+			return line
+		}
+		keys = keys[:len(keys)-1]
+	}
 }
 
 // treeLines renders the tree's rows, or what stands in for them, padded to
