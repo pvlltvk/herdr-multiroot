@@ -6,7 +6,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
@@ -84,13 +83,7 @@ func output(ctx context.Context, dir string, args ...string) ([]byte, error) {
 
 // outputEnv is output with env added to git's environment.
 func outputEnv(ctx context.Context, dir string, env []string, args ...string) ([]byte, error) {
-	return outputStdin(ctx, dir, env, nil, args...)
-}
-
-// outputStdin is outputEnv with stdin as git's standard input.
-func outputStdin(ctx context.Context, dir string, env []string, stdin io.Reader, args ...string) ([]byte, error) {
 	cmd := command(ctx, dir, args...)
-	cmd.Stdin = stdin
 	if env != nil {
 		cmd.Env = append(cmd.Env, env...)
 	}
@@ -272,19 +265,16 @@ func Snapshot(ctx context.Context, dir string, ignored []string, message string)
 		"GIT_AUTHOR_NAME=multiroot", "GIT_AUTHOR_EMAIL=multiroot@localhost",
 		"GIT_COMMITTER_NAME=multiroot", "GIT_COMMITTER_EMAIL=multiroot@localhost",
 	}
-	for _, args := range [][]string{{"read-tree", "HEAD"}, {"add", "--all"}} {
-		if _, err := outputEnv(ctx, dir, env, args...); err != nil {
-			return "", err
-		}
-	}
+	steps := [][]string{{"read-tree", "HEAD"}, {"add", "--all"}}
 	if len(ignored) > 0 {
-		// Paths on stdin, not as pathspecs: matching tens of thousands of
-		// pathspecs is quadratic, and the command line has a size limit.
-		var paths strings.Builder
+		add := []string{"add", "--force", "--"}
 		for _, p := range ignored {
-			paths.WriteString(p + "\x00")
+			add = append(add, ":(literal)"+p)
 		}
-		if _, err := outputStdin(ctx, dir, env, strings.NewReader(paths.String()), "update-index", "--add", "-z", "--stdin"); err != nil {
+		steps = append(steps, add)
+	}
+	for _, args := range steps {
+		if _, err := outputEnv(ctx, dir, env, args...); err != nil {
 			return "", err
 		}
 	}

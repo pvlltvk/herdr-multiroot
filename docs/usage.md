@@ -34,7 +34,7 @@ The footer lists the keys that work on the selected row; `F` and `R` on a worksp
 | `n` / `i` | new workspace / import a `.code-workspace` file |
 | `e` | edit the workspace: repos, default agent, isolation; the name only while it has no tasks |
 | `d` | delete the workspace (after y/N; not while it has tasks; its repos are not touched) |
-| `F` | finish the task (after y/N; when it refuses, offers to force it after a backup) |
+| `F` | finish the task (after y/N; when it refuses, offers to force it after a backup, which leaves out ignored files) |
 | `↑`/`↓`, `j`/`k` | move |
 | `?` | all keys; `q` or `Esc` closes the popup, agents keep running |
 
@@ -180,12 +180,13 @@ finishes anyway after saving that work as a commit under
 (`git for-each-ref refs/multiroot-backup` lists them; `git branch <name>
 <ref>` gets one back). It never deletes a branch with commits.
 
-Files git ignores count like any other work: an ignored `.env.local`, a local
-database or build output the agent made makes finish refuse, and `--force`
-puts it in the backup. That includes directories such as `node_modules` or
-`dist`, so a worktree with them always needs `--force` (or a cleanup first,
-for example `git clean -fdX`, which deletes the ignored files), and the
-backup holds them all.
+Files git ignores, such as an ignored `.env.local`, a local database or
+`node_modules`, make finish refuse too, but `--force` does not back them up:
+they are likely to hold secrets, so they are not copied into the repo. It
+deletes them with the worktree and says how many (`deleted 3 ignored files in
+api's worktree (not backed up)`). To keep them, move them out of the worktree
+or copy them elsewhere first, or commit them (`git add -f`). `git clean -fdX`
+deletes them too.
 
 ## Resume and reopen
 

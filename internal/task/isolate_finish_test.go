@@ -444,6 +444,7 @@ func TestFinishIsolated_ForceSavesWhatItDiscardsUnderABackupRef(t *testing.T) {
 	writeFile(t, filepath.Join(wt, "new.txt"), "new\n")
 	writeFile(t, filepath.Join(wt, ".env"), "SECRET=2\n")
 	writeFile(t, filepath.Join(wt, "build", "data.js"), "ignored\n")
+	writeFile(t, filepath.Join(wt, "build", "more.js"), "ignored\n")
 
 	res, err := e.finish(true)
 	if err != nil {
@@ -458,16 +459,50 @@ func TestFinishIsolated_ForceSavesWhatItDiscardsUnderABackupRef(t *testing.T) {
 	if got := runGit(t, e.ws.Repos[0].Path, "rev-parse", ref+"^"); got != detached {
 		t.Errorf("backup parent = %s, want the detached commit %s", got, detached)
 	}
-	for path, want := range map[string]string{"README.md": "edited", "new.txt": "new", ".env": "SECRET=2", "build/data.js": "ignored", "detached.txt": "on no branch"} {
+	for path, want := range map[string]string{"README.md": "edited", "new.txt": "new", ".env": "SECRET=2", "detached.txt": "on no branch"} {
 		if got := runGit(t, e.ws.Repos[0].Path, "show", ref+":"+path); got != want {
 			t.Errorf("%s in backup = %q, want %q", path, got, want)
 		}
 	}
+	if out := runGit(t, e.ws.Repos[0].Path, "ls-tree", "-r", "--name-only", ref); strings.Contains(out, "build/") {
+		t.Errorf("backup lists ignored files:\n%s", out)
+	}
 	assertNote(t, res, "saved work from api's worktree as "+ref)
+	assertNote(t, res, "deleted 2 ignored files in api's worktree (not backed up)")
 	if refs := backupRefs(t, e.ws.Repos[1].Path); refs != nil {
 		t.Errorf("web backup refs = %q, want none: it had nothing to lose", refs)
 	}
 	assertCleanedUp(t, e, e.ws.Repos[0], false)
+	assertTaskGone(t, e)
+}
+
+func TestFinishIsolated_IgnoredFilesRefusalSaysForceDeletesThem(t *testing.T) {
+	e := copyEnv(t)
+	writeFile(t, filepath.Join(e.wt(0), "build", "data.js"), "x\n")
+
+	_, err := e.finish(false)
+
+	if !errors.Is(err, ErrUncommitted) {
+		t.Fatalf("err = %v, want ErrUncommitted", err)
+	}
+	if msg := err.Error(); !strings.Contains(msg, "deletes the ignored files without a backup") {
+		t.Errorf("err = %q, want it to say --force deletes ignored files without a backup", msg)
+	}
+}
+
+func TestFinishIsolated_ForceWithOnlyIgnoredFilesSavesNothing(t *testing.T) {
+	e := copyEnv(t)
+	writeFile(t, filepath.Join(e.wt(0), "build", "data.js"), "x\n")
+
+	res, err := e.finish(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if refs := backupRefs(t, e.ws.Repos[0].Path); refs != nil {
+		t.Errorf("backup refs = %q, want none: only ignored files were at stake", refs)
+	}
+	assertNote(t, res, "deleted 1 ignored file in api's worktree (not backed up)")
 	assertTaskGone(t, e)
 }
 

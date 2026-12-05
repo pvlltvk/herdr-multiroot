@@ -594,7 +594,7 @@ func (m *treeModel) finished(msg finishDoneMsg) {
 	if refused && !msg.force {
 		ts := task.Status{Workspace: msg.ws, Name: msg.name}
 		m.prompt = &prompt{
-			text: fmt.Sprintf("Could not finish %s: %v\n\nForce: back up uncommitted work and finish? y/N", msg.name, msg.err),
+			text: fmt.Sprintf("Could not finish %s: %v\n\nForce: back up work, delete ignored files, finish? y/N", msg.name, msg.err),
 			yes:  func() tea.Cmd { return m.finish(ts, true) },
 		}
 		return
