@@ -136,7 +136,7 @@ func TestTreeFinishesWithForceAfterARefusal(t *testing.T) {
 	p.text("F")
 	p.waitFor("the confirmation", "Finish t1? y/N")
 	p.text("y")
-	p.waitFor("the force offer", "Could not finish t1", "Force: back up uncommitted work and finish? y/N")
+	p.waitFor("the force offer", "Could not finish t1", "Force: back up work, delete ignored files, finish? y/N")
 	p.text("y")
 	p.waitFor("the notes", "Finished t1.", "refs/multiroot-backup/shop/t1/")
 

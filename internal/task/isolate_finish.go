@@ -190,10 +190,12 @@ func sameFile(a, b string) bool {
 // or returns nil when no worktree has any.
 func uncommittedError(wts []taskWorktree) error {
 	var b strings.Builder
+	var anyIgnored bool
 	for _, wt := range wts {
 		if len(wt.changed) == 0 && wt.loose == 0 {
 			continue
 		}
+		anyIgnored = anyIgnored || len(wt.ignored) > 0
 		fmt.Fprintf(&b, "\n%s:", wt.name)
 		if wt.loose > 0 {
 			fmt.Fprintf(&b, "\n  %s not on any branch", commitCount(wt.loose))
@@ -212,7 +214,17 @@ func uncommittedError(wts []taskWorktree) error {
 	if b.Len() == 0 {
 		return nil
 	}
+	if anyIgnored {
+		return fmt.Errorf("%w; commit it on the task branch, or finish with --force, which saves it under %s first but deletes the ignored files without a backup (move them out of the worktree, or commit or copy them, to keep them):%s", ErrUncommitted, backupRefPrefix, b.String())
+	}
 	return fmt.Errorf("%w; commit it on the task branch, or finish with --force, which saves it under %s first:%s", ErrUncommitted, backupRefPrefix, b.String())
+}
+
+func pluralFiles(n int) string {
+	if n == 1 {
+		return "file"
+	}
+	return "files"
 }
 
 func commitCount(n int) string {
@@ -226,18 +238,20 @@ const backupRefPrefix = "refs/multiroot-backup/"
 
 // backupWorktrees saves what a forced finish discards from each worktree,
 // its uncommitted files and commits on no branch, as one commit under
-// refs/multiroot-backup/<workspace>/<task>/<time>.
+// refs/multiroot-backup/<workspace>/<task>/<time>. Ignored files outside the
+// copy entries are not saved: they are the likeliest to hold secrets.
 func backupWorktrees(ctx context.Context, t Task, wts []taskWorktree, now time.Time) ([]string, error) {
 	var notes []string
 	ref := fmt.Sprintf("%s%s/%s/%s", backupRefPrefix, t.Workspace, t.Name, now.UTC().Format("20060102T150405Z"))
 	for _, wt := range wts {
-		if !wt.exists || len(wt.changed) == 0 && wt.loose == 0 {
+		saved := len(wt.changed) - len(wt.ignored)
+		if !wt.exists || saved == 0 && wt.loose == 0 {
 			continue
 		}
 		var sha string
 		var err error
-		if len(wt.changed) > 0 {
-			sha, err = gitx.Snapshot(ctx, wt.path, slices.Concat(wt.copies, wt.ignored), fmt.Sprintf("multiroot: work left in %s/%s", t.Workspace, t.Name))
+		if saved > 0 {
+			sha, err = gitx.Snapshot(ctx, wt.path, wt.copies, fmt.Sprintf("multiroot: work left in %s/%s", t.Workspace, t.Name))
 		} else {
 			sha, err = gitx.ResolveCommit(ctx, wt.path, "HEAD")
 		}
@@ -278,6 +292,9 @@ func (m *Manager) removeWorktrees(ctx context.Context, t Task, wts []taskWorktre
 		if err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", wt.name, err))
 			continue
+		}
+		if n := len(wt.ignored); wt.exists && n > 0 {
+			notes = append(notes, fmt.Sprintf("deleted %d ignored %s in %s's worktree (not backed up)", n, pluralFiles(n), wt.name))
 		}
 		note, err := settleBranch(ctx, t, wt)
 		if err != nil {

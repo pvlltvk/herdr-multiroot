@@ -96,7 +96,7 @@ func TestTreeFinishFromTheTasksOwnTabCompletes(t *testing.T) {
 	p.text("F")
 	p.waitFor("the confirmation", "Finish t1? y/N")
 	p.text("y")
-	p.waitFor("the force offer", "Force: back up uncommitted work and finish? y/N")
+	p.waitFor("the force offer", "Force: back up work, delete ignored files, finish? y/N")
 	p.text("y")
 	p.waitFor("the notes", "Finished t1.", "refs/multiroot-backup/shop/t1/", "Press any key to close its tab and this popup.")
 	if e.state().Find("shop", "t1") != nil {

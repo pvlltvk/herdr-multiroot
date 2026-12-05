@@ -118,7 +118,7 @@ func TestTreeFinishOffersForceWhenRefused(t *testing.T) {
 			m.Update(runUntil[finishDoneMsg](t, cmd))
 
 			out := view(m)
-			if !strings.Contains(out, refusal.Error()[:20]) || !strings.Contains(out, "Force: back up uncommitted work and finish? y/N") {
+			if !strings.Contains(out, refusal.Error()[:20]) || !strings.Contains(out, "Force: back up work, delete ignored files, finish? y/N") {
 				t.Fatalf("refusal and force offer not shown:\n%s", out)
 			}
 			_, cmd = m.Update(press("y"))
