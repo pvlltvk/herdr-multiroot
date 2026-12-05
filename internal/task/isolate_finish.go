@@ -234,7 +234,10 @@ func commitCount(n int) string {
 	return fmt.Sprintf("%d commits", n)
 }
 
-const backupRefPrefix = "refs/multiroot-backup/"
+const (
+	backupRefPrefix = "refs/multiroot-backup/"
+	backupSubject   = "multiroot: work left in "
+)
 
 // backupWorktrees saves what a forced finish discards from each worktree,
 // its uncommitted files and commits on no branch, as one commit under
@@ -251,7 +254,7 @@ func backupWorktrees(ctx context.Context, t Task, wts []taskWorktree, now time.T
 		var sha string
 		var err error
 		if saved > 0 {
-			sha, err = gitx.Snapshot(ctx, wt.path, wt.copies, fmt.Sprintf("multiroot: work left in %s/%s", t.Workspace, t.Name))
+			sha, err = gitx.Snapshot(ctx, wt.path, wt.copies, backupSubject+t.Workspace+"/"+t.Name)
 		} else {
 			sha, err = gitx.ResolveCommit(ctx, wt.path, "HEAD")
 		}

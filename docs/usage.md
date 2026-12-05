@@ -176,9 +176,11 @@ on a detached HEAD. It lists them, marking ignored files `(ignored)`.
 
 Forcing it (`--force`, or answering y to the popup's second question)
 finishes anyway after saving that work as a commit under
-`refs/multiroot-backup/<workspace>/<task>/<time>` in the repo
-(`git for-each-ref refs/multiroot-backup` lists them; `git branch <name>
-<ref>` gets one back). It never deletes a branch with commits.
+`refs/multiroot-backup/<workspace>/<task>/<time>` in the repo. `multiroot
+backups [<workspace>]` lists them, newest first, with the number of files each
+holds, and prints the git commands to look at one, restore a file or a branch
+from it, and delete it. A backup that keeps only commits shows `commits only`.
+It never deletes a branch with commits.
 
 Files git ignores, such as an ignored `.env.local`, a local database or
 `node_modules`, make finish refuse too, but `--force` does not back them up:
@@ -233,6 +235,7 @@ Run `multiroot <command> --help` for the same in the terminal.
 | `multiroot open <workspace>` | open a workspace in herdr, creating it if needed |
 | `multiroot start <workspace> <task>` | start a task: open a tab and run the agent in it |
 | `multiroot ls` | list tasks with their live status, most urgent first |
+| `multiroot backups [<workspace>]` | list the work saved by forced finishes in the repos of a workspace, or of all workspaces, with the git commands to use it |
 | `multiroot reopen <workspace> <task>` | bring back a closed or stopped task, resuming its conversation when known |
 | `multiroot finish <workspace> <task>` | finish a task: close its tab, remove its worktrees and forget it |
 | `multiroot plugin sidebar` | refresh multiroot's [sidebar fields](configuration.md#herdr-sidebar) now |
@@ -248,6 +251,7 @@ Flags:
 | `start` | `--base <ref>` | ref every worktree starts from (default: each repo's `HEAD`); isolated tasks only |
 | `start` | `--no-focus` | do not focus the new tab |
 | `ls` | `--json` | print tasks as a JSON array, with each task's id, workspace, task, agent, status, isolated, branch and herdr ids |
+| `backups` | `--json` | print backups as a JSON array, with each one's repo, dir, workspace, task, time, files, commits_only and ref |
 | `reopen` | `--fresh` | start a new agent even when the task's conversation could be resumed; a task whose agent runs is only focused |
 | `reopen` | `--no-focus` | do not focus the task's tab |
 | `finish` | `--force` | finish even if the agent is working or blocked, or its worktrees have uncommitted work (saved under `refs/multiroot-backup/` first) |

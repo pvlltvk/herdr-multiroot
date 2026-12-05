@@ -345,3 +345,32 @@ func CountCommits(ctx context.Context, dir, base, branch string) (int, error) {
 func CommonDir(ctx context.Context, dir string) (string, error) {
 	return run(ctx, dir, "rev-parse", "--path-format=absolute", "--git-common-dir")
 }
+
+// Ref is a ref with the subject line of the commit it points at.
+type Ref struct {
+	Name    string
+	Subject string
+}
+
+// Refs lists the refs in dir whose names start with prefix, sorted by name.
+func Refs(ctx context.Context, dir, prefix string) ([]Ref, error) {
+	out, err := output(ctx, dir, "for-each-ref", "--format=%(refname)%09%(subject)", "--", prefix)
+	if err != nil {
+		return nil, err
+	}
+	var refs []Ref
+	for line := range strings.Lines(string(out)) {
+		name, subject, _ := strings.Cut(strings.TrimSuffix(line, "\n"), "\t")
+		refs = append(refs, Ref{Name: name, Subject: subject})
+	}
+	return refs, nil
+}
+
+// ChangedFiles counts the files that differ between the commits from and to.
+func ChangedFiles(ctx context.Context, dir, from, to string) (int, error) {
+	out, err := output(ctx, dir, "diff-tree", "-r", "-z", "--no-commit-id", "--name-only", from, to, "--")
+	if err != nil {
+		return 0, err
+	}
+	return len(splitNUL(out)), nil
+}
