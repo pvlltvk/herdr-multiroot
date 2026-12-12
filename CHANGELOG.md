@@ -5,6 +5,32 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.2] - 2026-12-13
+
+### Added
+
+- `multiroot backups [workspace] [--json]` lists the work that a forced finish
+  saved under `refs/multiroot-backup/` in the workspace's repos (or all
+  workspaces), newest first, and prints the git commands to inspect, restore a
+  file from, branch from or delete a backup.
+
+### Changed
+
+- The popup footer lists only the keys that work on the selected row. `F` and
+  `R` on a workspace row now say to select a task instead of doing nothing.
+- Dependencies: bubbletea 2.2.0 (with x/ansi 0.12.0). Built with Go 1.27.5,
+  which fixes a memory-use problem in `encoding/json` (GO-2026-7038) that
+  govulncheck reports in 1.27.4.
+
+### Fixed
+
+- Finishing an isolated task no longer deletes gitignored files outside the
+  repo's `copy` entries without a word. `finish` refuses and lists them;
+  `finish --force` deletes them and says how many, and does not copy them into
+  a backup, since they are the files most likely to hold secrets. A worktree
+  with `node_modules` or `dist` therefore needs `--force`, or its ignored files
+  moved out, to finish.
+
 ## [0.1.1] - 2026-12-01
 
 ### Fixed
@@ -54,5 +80,6 @@ First release.
   `herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.0` and checked
   against the release's `SHA256SUMS`.
 
+[0.1.2]: https://github.com/pvlltvk/herdr-multiroot/releases/tag/v0.1.2
 [0.1.1]: https://github.com/pvlltvk/herdr-multiroot/releases/tag/v0.1.1
 [0.1.0]: https://github.com/pvlltvk/herdr-multiroot/releases/tag/v0.1.0

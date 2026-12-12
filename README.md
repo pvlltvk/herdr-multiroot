@@ -51,7 +51,7 @@ status, starting at the workspace you are in:
 ## Install
 
 ```sh
-herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.1
+herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.2
 ```
 
 herdr fetches that tag and builds the plugin, which downloads the release's
