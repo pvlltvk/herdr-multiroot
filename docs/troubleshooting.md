@@ -8,7 +8,7 @@ report form. Report a security problem privately instead (see
 
 The build found no prebuilt binary to use, and building from source needs Go
 1.27. A plain install from `main` usually builds from source: install a release
-tag instead (`herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.1`), or
+tag instead (`herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.2`), or
 install Go.
 
 ## The build fell back to Go, or failed, with a tag
