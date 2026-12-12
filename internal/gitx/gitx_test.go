@@ -480,3 +480,49 @@ func TestGit_IgnoresInheritedRepositoryLocation(t *testing.T) {
 		t.Errorf("StatusChanges(clean repo) = %+v, %v; want no changes", got, err)
 	}
 }
+
+func TestRefs(t *testing.T) {
+	ctx := context.Background()
+	repo := repoWithCommit(t)
+	head := git(t, repo, "rev-parse", "HEAD")
+	git(t, repo, "update-ref", "refs/multiroot-backup/shop/t1/20261101T120000Z", head)
+	git(t, repo, "update-ref", "refs/multiroot-backup/shop/t2/20261102T120000Z", head)
+	git(t, repo, "update-ref", "refs/other/x", head)
+
+	got, err := Refs(ctx, repo, "refs/multiroot-backup/")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []Ref{
+		{Name: "refs/multiroot-backup/shop/t1/20261101T120000Z", Subject: "init"},
+		{Name: "refs/multiroot-backup/shop/t2/20261102T120000Z", Subject: "init"},
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("Refs = %+v, want %+v", got, want)
+	}
+	if got, err := Refs(ctx, repo, "refs/nothing/"); err != nil || len(got) != 0 {
+		t.Errorf("Refs(refs/nothing/) = %+v, %v; want none", got, err)
+	}
+}
+
+func TestChangedFiles(t *testing.T) {
+	ctx := context.Background()
+	repo := repoWithCommit(t)
+	write(t, filepath.Join(repo, "a.txt"), "a\n")
+	write(t, filepath.Join(repo, "dir", "b.txt"), "b\n")
+	sha, err := Snapshot(ctx, repo, nil, "backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got, err := ChangedFiles(ctx, repo, "HEAD", sha); err != nil || got != 2 {
+		t.Errorf("ChangedFiles(HEAD, snapshot) = %d, %v; want 2", got, err)
+	}
+	if got, err := ChangedFiles(ctx, repo, "HEAD", "HEAD"); err != nil || got != 0 {
+		t.Errorf("ChangedFiles(HEAD, HEAD) = %d, %v; want 0", got, err)
+	}
+	if _, err := ChangedFiles(ctx, repo, "HEAD", "no-such-ref"); err == nil {
+		t.Error("ChangedFiles with an unknown ref succeeded")
+	}
+}
