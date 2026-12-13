@@ -66,7 +66,10 @@ multiroot relies on: open an issue with your Codex version.
 
 Codex 0.169 and newer say this when given `-c` options, as every multiroot
 task is (see [agents.md](agents.md#how-a-task-starts-its-agent)). That is
-expected.
+expected. The cost is that such a session cannot be attached from the Codex
+mobile app, which reports that the session is already connected to another
+device. This is a known limitation under investigation; plain `codex` started
+outside multiroot is not affected.
 
 ## Tasks show in the wrong workspace or tab
 

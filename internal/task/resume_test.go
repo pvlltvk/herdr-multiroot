@@ -341,5 +341,8 @@ func TestRegisterResume_CodexFails_WhenCodexIsTooOld(t *testing.T) {
 	if err == nil {
 		t.Fatal("err = nil, want an error")
 	}
+	if !strings.Contains(err.Error(), "0.166.4") {
+		t.Errorf("err = %q, want it to name the codex version", err)
+	}
 	assertNoReport(t, f)
 }

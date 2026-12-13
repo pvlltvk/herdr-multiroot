@@ -36,6 +36,13 @@ type Adapter interface {
 	Resume(sessionID string, spec Spec) (Launch, bool)
 }
 
+// ResumeExplainer is implemented by adapters that can say why Resume fails.
+type ResumeExplainer interface {
+	// NoResumeReason returns why Resume(sessionID, spec) reports false, or ""
+	// when it would succeed.
+	NoResumeReason(sessionID string, spec Spec) string
+}
+
 // Builtin returns the adapters shipped with multiroot, keyed by name.
 func Builtin() map[string]Adapter {
 	return map[string]Adapter{"claude": Claude(), "codex": builtinCodex}

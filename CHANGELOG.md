@@ -5,6 +5,20 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+
+- When multiroot cannot register a Codex task's resume command, the log now says
+  why (the `codex --version` check failed, Codex is too old, no session id, no
+  directories). A failed `codex --version` is retried once.
+
+### Known issues
+
+- A Codex task cannot be attached from the Codex mobile app, because every
+  multiroot launch passes `-c` and Codex then runs its own server instead of the
+  shared one. Under investigation.
+
 ## [0.1.2] - 2026-12-13
 
 ### Added

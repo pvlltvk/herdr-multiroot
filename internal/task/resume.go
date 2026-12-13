@@ -54,8 +54,11 @@ func (m *Manager) RegisterResume(ctx context.Context, taskID string) (ResumeRegi
 	if err != nil {
 		return ResumeRegistration{}, fmt.Errorf("task %s: %w", name, err)
 	}
-	_, ok := a.Resume(t.AgentSessionID, adapter.Spec{TaskID: t.ID, Dirs: t.Dirs, Notes: notes, Self: m.Self, StateDir: m.Store.Dir()})
-	if !ok {
+	spec := adapter.Spec{TaskID: t.ID, Dirs: t.Dirs, Notes: notes, Self: m.Self, StateDir: m.Store.Dir()}
+	if _, ok := a.Resume(t.AgentSessionID, spec); !ok {
+		if e, ok := a.(adapter.ResumeExplainer); ok {
+			return ResumeRegistration{}, fmt.Errorf("task %s: %s cannot resume session %s: %s", name, t.Agent, t.AgentSessionID, e.NoResumeReason(t.AgentSessionID, spec))
+		}
 		return ResumeRegistration{}, fmt.Errorf("task %s: %s cannot resume session %s", name, t.Agent, t.AgentSessionID)
 	}
 
