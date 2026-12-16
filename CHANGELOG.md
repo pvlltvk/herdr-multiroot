@@ -15,9 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Known issues
 
-- A Codex task cannot be attached from the Codex mobile app, because every
-  multiroot launch passes `-c` and Codex then runs its own server instead of the
-  shared one. Under investigation.
+- A Codex task started by multiroot cannot be connected to from the Codex mobile
+  app, which says the session is already connected to another device.
 
 ## [0.1.2] - 2026-12-13
 
