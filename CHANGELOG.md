@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The popup shows each task's agent name in bold and, for `claude`, `codex` and
   `omp`, in its own colour. The configuration guide shows how to colour the
   agent in herdr's sidebar too.
+- omp (`omp`, oh-my-pi) as a third agent: `default_agent = "omp"` or
+  `start --agent omp`. It needs omp 19.4.2 or newer to resume; the workspace
+  notes are sent again on every resume.
 
 ## [0.1.3] - 2026-12-16
 

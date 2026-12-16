@@ -270,3 +270,66 @@ func TestRelaunch_StartsWithoutWarning_WhenFreshAndTranscriptIsGone(t *testing.T
 		t.Fatalf("Action = %q, Warnings = %q, want a start without warnings", got.Action, got.Warnings)
 	}
 }
+
+func TestRelaunch_StoresSessionIDOfNewLaunch(t *testing.T) {
+	for _, fresh := range []bool{false, true} {
+		t.Run(map[bool]string{false: "stored session cannot resume", true: "fresh"}[fresh], func(t *testing.T) {
+			e := newReopenEnv(t, StatusClosed)
+			e.ad.launch.SessionID = "new-session"
+			e.task.AgentTranscript = "/old/transcript.jsonl"
+			if err := e.store.Update(func(st *State) error { st.Tasks[0] = e.task; return nil }); err != nil {
+				t.Fatal(err)
+			}
+
+			if _, err := e.relaunch(fresh); err != nil {
+				t.Fatal(err)
+			}
+
+			got := loadState(t, e.store).Tasks[0]
+			if got.AgentSessionID != "new-session" || got.AgentTranscript != "" {
+				t.Fatalf("session = %q, transcript = %q, want new-session and no transcript", got.AgentSessionID, got.AgentTranscript)
+			}
+		})
+	}
+}
+
+func TestRelaunch_KeepsStoredSessionWhenLaunchChoseNone(t *testing.T) {
+	e := newReopenEnv(t, StatusClosed)
+	before := loadState(t, e.store)
+
+	if _, err := e.relaunch(true); err != nil {
+		t.Fatal(err)
+	}
+
+	assertStateUnchanged(t, e.store, before)
+}
+
+func TestRelaunch_ResumedOmpGetsNotesText(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	if err := os.WriteFile(filepath.Join(home, "notes.md"), []byte("# notes\nline two\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	e := newReopenEnv(t, StatusClosed)
+	e.m.Adapters = map[string]adapter.Adapter{"omp": adapter.NewOmp(
+		func() (string, error) { return "omp/19.7.0", nil },
+		func() string { return "unused" },
+	)}
+	w := e.ws["shop"]
+	w.Notes = "~/notes.md"
+	e.ws["shop"] = w
+	e.task.Agent, e.task.AgentSessionID = "omp", "1111-session"
+	if err := e.store.Update(func(st *State) error { st.Tasks[0] = e.task; return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := e.relaunch(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want := []string{"omp", "--session-id", "1111-session", "--append-system-prompt", "# notes\nline two\n", "--add-dir", "/src/shop-api"}
+	if got.Action != ReopenResumed || !reflect.DeepEqual(got.Argv, want) {
+		t.Fatalf("Relaunch = %v %q, want resumed %q", got.Action, got.Argv, want)
+	}
+}

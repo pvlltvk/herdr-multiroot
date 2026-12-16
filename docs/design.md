@@ -41,7 +41,7 @@ herdr-multiroot's own UI (a popup pane) is where workspaces and tasks are create
 - `.code-workspace` parsing (JSON with comments): `github.com/tailscale/hujson`.
 - TOML: `github.com/BurntSushi/toml` (or `pelletier/go-toml/v2`).
 - herdr is driven only through its CLI (`$HERDR_BIN_PATH`, falling back to `herdr` in `PATH`); every command used returns JSON. No direct socket access.
-- Runtime dependencies: herdr ≥ 0.9.1, git ≥ 2.36 (Ubuntu 22.04's git 2.34 rejects `git worktree list --porcelain -z`), `claude` and/or `codex` in `PATH`. Every herdr command herdr-multiroot uses works on 0.9.1 except registering a resume command, which needs ≥ 0.9.2; herdr-multiroot checks `herdr --version` and skips resume registration on older versions.
+- Runtime dependencies: herdr ≥ 0.9.1, git ≥ 2.36 (Ubuntu 22.04's git 2.34 rejects `git worktree list --porcelain -z`), `claude`, `codex` and/or `omp` in `PATH`. Every herdr command herdr-multiroot uses works on 0.9.1 except registering a resume command, which needs ≥ 0.9.2; herdr-multiroot checks `herdr --version` and skips resume registration on older versions.
 
 ## Storage
 
@@ -67,7 +67,7 @@ herdr-multiroot keeps its files in herdr's per-plugin directories, so `herdr plu
 
 ```toml
 name = "shop"                 # slug [a-z0-9-], unique
-default_agent = "claude"      # claude | codex | <custom adapter>
+default_agent = "claude"      # claude | codex | omp | <custom adapter>
 isolate = false               # default for the "isolate in worktrees" flag at task start
 notes = "~/notes/shop.md"     # optional: how the repos relate; passed to the agent at launch
 env = { FOO = "bar" }         # optional: env for every agent in the workspace
@@ -362,6 +362,7 @@ type Launch struct {
     Env      []string
     Files    map[string][]byte // written by the manager before the launch (Claude's hooks file)
     Warnings []string          // shown to the user (Codex: older than 0.167, no hook)
+    SessionID string           // the session the launcher chose (omp); "" when the agent picks its own
 }
 
 type Adapter interface {
@@ -383,6 +384,8 @@ type Adapter interface {
 | Env | `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1` so repo `CLAUDE.md` files of extra dirs load | — |
 
 Notes are passed at launch and never written into a repository.
+
+**omp** (oh-my-pi 19.7.0, verified): `omp [--append-system-prompt <notes text>] --session-id <uuid> --add-dir <dir>…`, in the primary dir. `--session-id <lowercase uuid>` starts a session under that id or reopens it from any directory, restoring its recorded cwd and extra dirs; it exists since 19.4.2 and older versions exit 2, so `omp --version` (`omp/X.Y.Z`, a pre-release suffix ignored) is checked once per process, retried once, and an older or unreadable version starts without `--session-id`, with a warning, and cannot resume. `--append-system-prompt` takes literal text, so the notes are passed as text (a path would be taken as text) and, since omp does not keep them on resume, again on every resume. omp has no hook here: `Launch.SessionID` is the uuid the adapter chose, and `Relaunch`, which builds the real command in the pane, stores it as the task's `agent_session_id` (and clears the transcript path) before running it. Without a hook nothing registers the resume command with herdr at start; a reopen in a new tab does. Nothing is written to omp's config; `OMP_SKIP_SETUP` is not set, so a first-ever omp launch shows its setup wizard.
 
 Custom adapters without code: `[[agents]]` in `config.toml` with `name`, `cmd` (argv), `add_dir_flag` (empty = only the primary dir is visible; herdr-multiroot warns), `env`, optional `resume` (argv template with `{session_id}`). Status for a custom agent comes from herdr, so it is `unknown` unless herdr recognizes that agent.
 
@@ -407,7 +410,7 @@ The same binary is the CLI. Outside herdr it uses `herdr` from `PATH` (default s
 - `cmd/multiroot/` — entry point (cobra or standard `flag`).
 - `internal/workspace/` — model, TOML load/save, `.code-workspace` import.
 - `internal/task/` — model, `state.json` store with locking, lifecycle (start, finish, reopen, reconcile).
-- `internal/adapter/` — interface, `claude`, `codex`, custom adapters from config.
+- `internal/adapter/` — interface, `claude`, `codex`, `omp`, custom adapters from config.
 - `internal/herdr/` — typed wrapper over the herdr CLI (JSON in, structs out).
 - `internal/gitx/` — git CLI wrapper: worktree add/remove/list, status, ahead counts.
 - `internal/ui/` — Bubble Tea: tree, details, forms, styles.
