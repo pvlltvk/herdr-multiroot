@@ -101,6 +101,22 @@ echo "fake codex ready"
 while :; do sleep 1; done
 `
 
+// fakeOmp records how it was run, like the real one without a hook.
+const fakeOmp = `#!/bin/sh
+if [ "$1" = "--version" ]; then
+  echo "omp/19.7.0"
+  exit 0
+fi
+if [ -n "$FAKE_OMP_OUT" ]; then
+  {
+    echo "cwd=$(pwd)"
+    for a in "$@"; do echo "arg=$a"; done
+  } > "$FAKE_OMP_OUT.tmp" && mv "$FAKE_OMP_OUT.tmp" "$FAKE_OMP_OUT"
+fi
+echo "fake omp ready"
+while :; do sleep 1; done
+`
+
 func TestMain(m *testing.M) {
 	os.Exit(run(m))
 }
@@ -177,6 +193,10 @@ func newEnv(t *testing.T) *env {
 	}
 
 	if err := os.WriteFile(filepath.Join(e.fakeBin, "codex"), []byte(fakeCodex), 0o755); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := os.WriteFile(filepath.Join(e.fakeBin, "omp"), []byte(fakeOmp), 0o755); err != nil {
 		t.Fatal(err)
 	}
 

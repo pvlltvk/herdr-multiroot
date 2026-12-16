@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- omp (`omp`, oh-my-pi) as a third agent: `default_agent = "omp"` or
+  `start --agent omp`. It needs omp 19.4.2 or newer to resume; the workspace
+  notes are sent again on every resume.
+
 ## [0.1.3] - 2026-12-16
 
 ### Changed
