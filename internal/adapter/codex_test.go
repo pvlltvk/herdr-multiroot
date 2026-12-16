@@ -337,3 +337,33 @@ func TestCodexResume_NotOkWithoutIDOrDirs(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexNoResumeReason(t *testing.T) {
+	tests := []struct {
+		name       string
+		version    string
+		versionErr error
+		id         string
+		dirs       []string
+		want       string
+	}{
+		{"version check failed", "", errors.New("codex --version: signal: killed"), "s1", []string{"/w/a"}, "codex --version failed (codex --version: signal: killed)"},
+		{"too old", "codex-cli 0.166.4", nil, "s1", []string{"/w/a"}, "codex 0.166.4"},
+		{"no session id", "codex-cli 0.167.0", nil, "", []string{"/w/a"}, "no session id"},
+		{"no dirs", "codex-cli 0.167.0", nil, "s1", nil, "no directories"},
+		{"can resume", "codex-cli 0.167.0", nil, "s1", []string{"/w/a"}, ""},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newCodexFakes()
+			f.version, f.versionErr = tt.version, tt.versionErr
+			s := codexHookSpec()
+			s.Dirs = tt.dirs
+			a := f.adapter()
+			got := a.(ResumeExplainer).NoResumeReason(tt.id, s)
+			if !strings.Contains(got, tt.want) || (tt.want == "") != (got == "") {
+				t.Errorf("NoResumeReason = %q, want it to contain %q", got, tt.want)
+			}
+		})
+	}
+}

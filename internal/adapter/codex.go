@@ -86,10 +86,7 @@ func (c codex) Start(s Spec) (Launch, error) {
 // Resume leaves the notes out: Codex keeps the developer instructions of
 // the session it resumes.
 func (c codex) Resume(sessionID string, s Spec) (Launch, bool) {
-	if sessionID == "" || len(s.Dirs) == 0 {
-		return Launch{}, false
-	}
-	if tested, _ := c.tested(); !tested {
+	if c.NoResumeReason(sessionID, s) != "" {
 		return Launch{}, false
 	}
 	l := Launch{Argv: []string{"codex", "resume", sessionID, "-C", s.Dirs[0]}}
@@ -100,6 +97,19 @@ func (c codex) Resume(sessionID string, s Spec) (Launch, bool) {
 		l.Argv = append(l.Argv, "-c", hook)
 	}
 	return l, true
+}
+
+func (c codex) NoResumeReason(sessionID string, s Spec) string {
+	if sessionID == "" {
+		return "no session id"
+	}
+	if len(s.Dirs) == 0 {
+		return "no directories"
+	}
+	if tested, detail := c.tested(); !tested {
+		return fmt.Sprintf("%s; resuming needs codex 0.%d or newer", detail, codexHookMinor)
+	}
+	return ""
 }
 
 // codexTakesHook reports whether version, as `codex --version` prints it, is
@@ -125,7 +135,18 @@ func sessionHookOption(s Spec) (string, bool) {
 }
 
 // codexVersion runs the codex on PATH, as the task's pane will.
+// A failed run is retried once, since the result is kept for the whole process
+// and a transient failure would otherwise cost every task its hook.
 func codexVersion() (string, error) {
+	out, err := runCodexVersion()
+	if err != nil {
+		time.Sleep(500 * time.Millisecond)
+		out, err = runCodexVersion()
+	}
+	return out, err
+}
+
+func runCodexVersion() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	out, err := exec.CommandContext(ctx, "codex", "--version").Output()

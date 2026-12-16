@@ -41,6 +41,9 @@ trusted, so Codex runs it without asking you to review it. A resume runs
 `codex resume <session> -C <primary repo> --add-dir <repo>...` with the same
 `hooks` option and without the notes.
 
+A Codex task started by multiroot cannot be connected to from the Codex mobile
+app, which says the session is already connected to another device.
+
 The `notes` option is left out when the workspace has none. What `start`
 types into the tab to run these is in
 [usage.md](usage.md#what-start-types-into-the-shell), and the trust prompts
@@ -76,6 +79,7 @@ passes 1 MiB. How to read the log is in
   [troubleshooting](troubleshooting.md#a-codex-task-stops-at-hooks-need-review)).
   A review prompt for herdr's Codex integration is a different matter (see
   [herdr's agent integrations](#herdrs-agent-integrations)).
+- A Codex task cannot be connected to from the Codex mobile app (see above).
 - A resumed Codex keeps the workspace notes it started with; notes edited later
   reach it only with a fresh agent.
 - Codex 0.169 and newer (checked up to 0.172) run its hook with your next
