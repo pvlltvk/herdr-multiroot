@@ -50,3 +50,30 @@ path = %q
 		return e.state().Tasks[0].AgentSessionID == args[i+1]
 	})
 }
+
+func TestOmpTaskIsRegisteredForRelaunchWhenStarted(t *testing.T) {
+	e := newEnv(t)
+	v, err := e.herdr.Version(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.AtLeast(resumeSupport) {
+		t.Skipf("herdr %s cannot relaunch agents before %s", v, resumeSupport)
+	}
+	api := e.gitRepo("api")
+	out := e.path("omp.out")
+	e.writeWorkspace("shop", fmt.Sprintf("name = \"shop\"\nenv = { FAKE_OMP_OUT = %q }\n\n[[repos]]\npath = %q\n", out, api))
+
+	e.mustMultiroot("start", "shop", "o1", "--agent", "omp", "--no-focus")
+
+	// The pane registers before it runs omp.
+	eventually(t, 15*time.Second, "omp to be started", func() bool {
+		_, err := readKV(out)
+		return err == nil
+	})
+	tk := e.state().Tasks[0]
+	e.stop()
+	if argvs, want := e.resumeArgvs(), []string{"env", e.stableCopy(), "hook", "relaunch", tk.ID}; !slices.ContainsFunc(argvs, func(a []string) bool { return slices.Equal(a, want) }) {
+		t.Fatalf("herdr's resume commands = %q, want %q", argvs, want)
+	}
+}
