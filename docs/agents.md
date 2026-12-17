@@ -107,9 +107,9 @@ passes 1 MiB. How to read the log is in
   message, not when it opens. A Codex task reopened in a new tab is registered
   at once; one reopened in its own pane is relaunched after a herdr restart
   only once you have sent a message. `Enter` reopens it either way.
-- omp is resumed only on omp 19.4.2 or newer. It has no session hook, so a task
-  is registered for relaunch after a herdr restart only once it has been
-  reopened (`Enter`); until then it shows `stopped` after a restart.
+- omp is resumed only on omp 19.4.2 or newer. It has no session hook, so
+  multiroot registers the task for relaunch itself, in the pane, as soon as the
+  task starts; a failure is logged in `hook.log` and the agent starts anyway.
 - herdr refuses a resume command with an apostrophe in it. multiroot records
   its [stable copy](install.md#put-multiroot-on-your-path), or its own path
   when the copy's path has an apostrophe (with a warning); when both have one,
