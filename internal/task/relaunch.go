@@ -2,12 +2,18 @@ package task
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
+	"slices"
+	"time"
 
 	"github.com/pvlltvk/herdr-multiroot/internal/adapter"
 	"github.com/pvlltvk/herdr-multiroot/internal/workspace"
 )
+
+// resumeTimeout bounds registering the resume command from the pane.
+const resumeTimeout = 5 * time.Second
 
 // Relaunch is the agent command of a task: run Argv in Dir with Env added
 // to the caller's environment.
@@ -21,10 +27,12 @@ type Relaunch struct {
 
 // Relaunch works out, at launch time, how to bring back the agent of task
 // taskID: resumed when its session is known and not fresh, else started
-// anew. It writes the agent's launch files, so the command can run at once.
+// anew, with the session id the adapter chose stored on the task and then
+// registered with herdr for relaunch, as the agent has no hook to do it. It
+// writes the agent's launch files, so the command can run at once.
 // Reopen and herdr's resume after a restart run it through `hook relaunch`,
 // which keeps the env values out of shell history and herdr's session file.
-func (m *Manager) Relaunch(_ context.Context, taskID string, fresh bool) (Relaunch, error) {
+func (m *Manager) Relaunch(ctx context.Context, taskID string, fresh bool) (Relaunch, error) {
 	st, err := m.Store.Load()
 	if err != nil {
 		return Relaunch{}, err
@@ -49,7 +57,31 @@ func (m *Manager) Relaunch(_ context.Context, taskID string, fresh bool) (Relaun
 	if err := writeLaunchFiles(launch.Files); err != nil {
 		return Relaunch{}, err
 	}
-	return Relaunch{Dir: t.Dirs[0], Argv: launch.Argv, Env: taskEnv(t, w, launch), Action: action, Warnings: launch.Warnings}, nil
+	if launch.SessionID != "" {
+		err := m.Store.Update(func(st *State) error {
+			stored := st.FindID(t.ID)
+			if stored == nil {
+				return fmt.Errorf("%w: %s", ErrTaskNotFound, t.ID)
+			}
+			stored.AgentSessionID, stored.AgentTranscript = launch.SessionID, ""
+			stored.UpdatedAt = m.now()
+			return nil
+		})
+		if err != nil {
+			return Relaunch{}, fmt.Errorf("task %s: store session %s: %w", name, launch.SessionID, err)
+		}
+	}
+	warnings := launch.Warnings
+	if launch.SessionID != "" {
+		// Not under the ops lock: start or reopen holds it while this runs.
+		// Their hook registers the agents that report their own session.
+		ctx, cancel := context.WithTimeout(ctx, resumeTimeout)
+		defer cancel()
+		if _, err := m.RegisterResume(ctx, t.ID); err != nil && !errors.Is(err, ErrResumeUnsupported) {
+			warnings = append(slices.Clone(warnings), fmt.Sprintf("the agent will not be resumed after a herdr restart until it is reopened: %v", err))
+		}
+	}
+	return Relaunch{Dir: t.Dirs[0], Argv: launch.Argv, Env: taskEnv(t, w, launch), Action: action, Warnings: warnings}, nil
 }
 
 func checkWorktrees(t Task) error {

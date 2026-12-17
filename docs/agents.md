@@ -1,8 +1,9 @@
 # Agents
 
 herdr-multiroot runs [Claude Code](https://claude.com/claude-code) (`claude`)
-or the [Codex CLI](https://github.com/openai/codex) (`codex`), whichever is on
-`PATH` in herdr's panes. This page covers how a task starts its agent, the
+the [Codex CLI](https://github.com/openai/codex) (`codex`) or
+[omp](https://github.com/can1357/oh-my-pi) (`omp`), whichever is on `PATH` in
+herdr's panes. This page covers how a task starts its agent, the
 session hook that makes resume work, its limits, and herdr's optional agent
 integrations. Starting, reopening and finishing tasks is in
 [usage.md](usage.md#tasks).
@@ -44,6 +45,26 @@ trusted, so Codex runs it without asking you to review it. A resume runs
 A Codex task started by multiroot cannot be connected to from the Codex mobile
 app, which says the session is already connected to another device.
 
+omp is started as:
+
+```sh
+omp --append-system-prompt <notes text> --session-id <uuid> --add-dir <repo>...
+```
+
+multiroot picks the session id itself and stores it on the task, so omp needs no
+hook and nothing is written anywhere. `--session-id` needs omp 19.4.2 or
+newer; on an older omp (or when `omp --version` fails) the task starts without
+it, with a warning, and cannot be resumed. A resume runs `omp --session-id
+<session> --add-dir <repo>...`, with the notes text passed again: omp does not
+keep them with the session, so notes edited later reach a resumed agent. The
+notes are passed as text, not as a path. Your own omp settings apply as usual.
+The first time omp ever runs on a machine it shows its setup wizard in the
+task's tab; answer it once.
+
+multiroot runs whatever `omp` is on `PATH`. A wrapper that sandboxes omp, so
+that the extra repos are hidden or `--session-id` and `--add-dir` are rejected,
+will not work.
+
 The `notes` option is left out when the workspace has none. What `start`
 types into the tab to run these is in
 [usage.md](usage.md#what-start-types-into-the-shell), and the trust prompts
@@ -52,7 +73,7 @@ both agents show for new directories in
 
 ## The session hook
 
-Each agent multiroot starts runs a session hook, `multiroot hook
+Claude Code and Codex run a session hook, `multiroot hook
 claude-session` or `multiroot hook codex-session`, that tells multiroot which
 conversation it is in, again after `/clear` or a resume. multiroot stores the
 session on the task, and on herdr 0.9.2 or newer registers the task's relaunch
@@ -86,6 +107,9 @@ passes 1 MiB. How to read the log is in
   message, not when it opens. A Codex task reopened in a new tab is registered
   at once; one reopened in its own pane is relaunched after a herdr restart
   only once you have sent a message. `Enter` reopens it either way.
+- omp is resumed only on omp 19.4.2 or newer. It has no session hook, so
+  multiroot registers the task for relaunch itself, in the pane, as soon as the
+  task starts; a failure is logged in `hook.log` and the agent starts anyway.
 - herdr refuses a resume command with an apostrophe in it. multiroot records
   its [stable copy](install.md#put-multiroot-on-your-path), or its own path
   when the copy's path has an apostrophe (with a warning); when both have one,
