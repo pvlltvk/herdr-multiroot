@@ -45,7 +45,7 @@ status, starting at the workspace you are in:
 - Linux or macOS, on amd64 or arm64, for the prebuilt binary; Go 1.27 only to
   build from source (see [docs/install.md](docs/install.md#what-the-install-needs))
 - Claude Code (`claude`), the Codex CLI (`codex`) or omp (`omp`) on `PATH`; Codex
-  tasks resume only on Codex 0.167 or newer, omp tasks on omp 19.4.2 or newer
+  tasks resume only on Codex 0.167 or newer, omp tasks on omp 19.5.1 or newer
 - One herdr session (see
   [troubleshooting](docs/troubleshooting.md#tasks-show-in-the-wrong-workspace-or-tab))
 

@@ -36,7 +36,7 @@ func newHookCmd() *cobra.Command {
 		Hidden: true,
 		Args:   cobra.NoArgs,
 	}
-	cmd.AddCommand(newSessionHookCmd("claude"), newSessionHookCmd("codex"), newHookWorkerCmd(), newRelaunchCmd())
+	cmd.AddCommand(newSessionHookCmd("claude"), newSessionHookCmd("codex"), newOmpHookCmd(), newHookWorkerCmd(), newRelaunchCmd())
 	return cmd
 }
 
@@ -107,6 +107,61 @@ func spawnSessionWorker(ctx context.Context, agent string, stdin io.Reader, log 
 		return fmt.Errorf("start worker: %w", err)
 	}
 	return worker.Process.Release()
+}
+
+// newOmpHookCmd is what omp's extension spawns on its events: it reports the
+// agent's state and session, and registers the resume command, which herdr
+// keeps only when it comes from a running omp. The extension does not wait
+// for it, so problems go to the hook log. An idle report is the one that is
+// logged: it comes once per turn, where a failure would otherwise repeat on
+// every state change.
+func newOmpHookCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:  "omp <idle|working|blocked> <session-id>",
+		Args: cobra.ExactArgs(2),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			a, err := newApp()
+			if err != nil {
+				return nil
+			}
+			log, err := openHookLog(a.tasks.Dir())
+			if err != nil {
+				return nil
+			}
+			defer func() { _ = log.Close() }()
+			r := task.StateReport{
+				Agent: "omp", State: args[0], SessionID: args[1],
+				TaskID: os.Getenv("MULTIROOT_TASK_ID"), PaneID: os.Getenv("HERDR_PANE_ID"),
+			}
+			reg, err := reportOmp(cmd.Context(), a, r)
+			switch {
+			case r.State != "idle":
+			case err != nil:
+				logHookf(log, "omp: state not reported: %v", err)
+			default:
+				logHookf(log, "omp: registered %s %s seq=%d", r.TaskID, reg.PaneID, reg.Seq)
+			}
+			return nil
+		},
+	}
+}
+
+func reportOmp(ctx context.Context, a *app, r task.StateReport) (task.ResumeRegistration, error) {
+	switch {
+	case r.TaskID == "":
+		return task.ResumeRegistration{}, errors.New("MULTIROOT_TASK_ID is not set")
+	case r.PaneID == "":
+		return task.ResumeRegistration{}, errors.New("HERDR_PANE_ID is not set")
+	}
+	m := a.localManager()
+	if m.Herdr == nil {
+		return task.ResumeRegistration{}, herdr.ErrNotFound
+	}
+	var err error
+	if m.Self, _, err = selfPath(); err != nil {
+		return task.ResumeRegistration{}, err
+	}
+	return m.ReportState(ctx, r)
 }
 
 func newHookWorkerCmd() *cobra.Command {

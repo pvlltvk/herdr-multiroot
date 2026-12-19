@@ -101,7 +101,10 @@ echo "fake codex ready"
 while :; do sleep 1; done
 `
 
-// fakeOmp records how it was run, like the real one without a hook.
+// fakeOmp records how it was run and does what the extension it is given
+// with -e does: it runs the `hook omp` command the extension spawns, which
+// it reads from the file's `const self`. The TypeScript itself is not run
+// here. A state written to FAKE_OMP_STATE is reported like an omp event.
 const fakeOmp = `#!/bin/sh
 if [ "$1" = "--version" ]; then
   echo "omp/19.7.0"
@@ -113,8 +116,29 @@ if [ -n "$FAKE_OMP_OUT" ]; then
     for a in "$@"; do echo "arg=$a"; done
   } > "$FAKE_OMP_OUT.tmp" && mv "$FAKE_OMP_OUT.tmp" "$FAKE_OMP_OUT"
 fi
+ext=""
+session=""
+prev=""
+for a in "$@"; do
+  [ "$prev" = "-e" ] && ext="$a"
+  [ "$prev" = "--session-id" ] && session="$a"
+  prev="$a"
+done
+self=""
+[ -n "$ext" ] && self=$(sed -n 's/^const self = "\(.*\)";$/\1/p' "$ext")
+report() {
+  [ -n "$self" ] && "$self" hook omp "$1" "$session"
+}
+report idle
 echo "fake omp ready"
-while :; do sleep 1; done
+while :; do
+  sleep 1
+  if [ -n "$FAKE_OMP_STATE" ] && [ -f "$FAKE_OMP_STATE" ]; then
+    state=$(cat "$FAKE_OMP_STATE")
+    rm -f "$FAKE_OMP_STATE"
+    report "$state"
+  fi
+done
 `
 
 func TestMain(m *testing.M) {

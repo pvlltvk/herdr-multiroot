@@ -6,19 +6,22 @@ import (
 	"errors"
 	"fmt"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 )
 
-// ompSessionID is the first omp release with --session-id, which starts a
-// session under the given id or reopens it, from any directory.
-var ompSessionID = [3]int{19, 4, 2}
+// ompMinimum is the oldest omp release multiroot is verified with. --session-id
+// (19.4.2) starts a session under the given id or reopens it, from any
+// directory; -e, which loads the extension for one run, was verified on
+// 19.5.1, so the two are used together or not at all.
+var ompMinimum = [3]int{19, 5, 1}
 
 type omp struct {
 	newID func() string
-	// tested reports whether the installed omp takes --session-id, asking
+	// tested reports whether the installed omp takes --session-id and -e, asking
 	// `omp --version` once.
 	tested func() (bool, string)
 }
@@ -34,7 +37,7 @@ func NewOmp(version func() (string, error), newID func() string) Adapter {
 				return false, fmt.Sprintf("omp --version failed (%v)", err)
 			}
 			v, ok := strings.CutPrefix(strings.TrimSpace(out), "omp/")
-			if !ok || !ompTakesSessionID(v) {
+			if !ok || !ompSupported(v) {
 				return false, fmt.Sprintf("omp --version printed %q", strings.TrimSpace(out))
 			}
 			return true, "omp " + v
@@ -49,10 +52,14 @@ func (o omp) Start(s Spec) (Launch, error) {
 		return Launch{}, errors.New("omp: no directories")
 	}
 	l := Launch{Argv: []string{"omp"}}
+	ok, detail := o.tested()
+	if ok {
+		l = withExtension(l, s)
+	}
 	if s.NotesText != "" {
 		l.Argv = append(l.Argv, "--append-system-prompt", s.NotesText)
 	}
-	if ok, detail := o.tested(); ok {
+	if ok {
 		l.SessionID = o.newID()
 		l.Argv = append(l.Argv, "--session-id", l.SessionID)
 	} else {
@@ -67,7 +74,8 @@ func (o omp) Resume(sessionID string, s Spec) (Launch, bool) {
 	if o.NoResumeReason(sessionID, s) != "" {
 		return Launch{}, false
 	}
-	l := Launch{Argv: []string{"omp", "--session-id", sessionID}}
+	l := withExtension(Launch{Argv: []string{"omp"}}, s)
+	l.Argv = append(l.Argv, "--session-id", sessionID)
 	if s.NotesText != "" {
 		l.Argv = append(l.Argv, "--append-system-prompt", s.NotesText)
 	}
@@ -87,6 +95,18 @@ func (o omp) NoResumeReason(sessionID string, s Spec) string {
 	return ""
 }
 
+// withExtension adds the extension that reports omp's state to multiroot.
+// It is written for this launch only; nothing goes into omp's own config.
+func withExtension(l Launch, s Spec) Launch {
+	if s.Self == "" || s.StateDir == "" {
+		return l
+	}
+	path := filepath.Join(s.StateDir, "omp-hook.ts")
+	l.Argv = append(l.Argv, "-e", path)
+	l.Files = map[string][]byte{path: ompExtension(s.Self)}
+	return l
+}
+
 func withAddDirs(l Launch, s Spec) Launch {
 	for _, d := range s.Dirs[1:] {
 		l.Argv = append(l.Argv, "--add-dir", d)
@@ -95,12 +115,12 @@ func withAddDirs(l Launch, s Spec) Launch {
 }
 
 func ompMinVersion() string {
-	return fmt.Sprintf("%d.%d.%d", ompSessionID[0], ompSessionID[1], ompSessionID[2])
+	return fmt.Sprintf("%d.%d.%d", ompMinimum[0], ompMinimum[1], ompMinimum[2])
 }
 
-// ompTakesSessionID reports whether version, as `omp --version` prints it
-// after "omp/", is at least ompSessionID; a pre-release suffix is ignored.
-func ompTakesSessionID(version string) bool {
+// ompSupported reports whether version, as `omp --version` prints it
+// after "omp/", is at least ompMinimum; a pre-release suffix is ignored.
+func ompSupported(version string) bool {
 	version, _, _ = strings.Cut(version, "-")
 	parts := strings.Split(version, ".")
 	if len(parts) != 3 {
@@ -111,8 +131,8 @@ func ompTakesSessionID(version string) bool {
 		if err != nil {
 			return false
 		}
-		if n != ompSessionID[i] {
-			return n > ompSessionID[i]
+		if n != ompMinimum[i] {
+			return n > ompMinimum[i]
 		}
 	}
 	return true

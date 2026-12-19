@@ -346,3 +346,93 @@ func TestRegisterResume_CodexFails_WhenCodexIsTooOld(t *testing.T) {
 	}
 	assertNoReport(t, f)
 }
+
+func ompReportFixture(t *testing.T, version string) (*Manager, *Store, *fakeHerdr) {
+	t.Helper()
+	f := &fakeHerdr{handlers: versionHandlers(t, version)}
+	ad := newFakeAdapter("omp")
+	ad.resume = &adapter.Launch{Argv: []string{"omp", "--session-id", "s-new"}}
+	m, store := newStartManager(t, f, startWorkspace(), ad)
+	m.Self = "/opt/multiroot"
+	tk := sampleTask(resumeTaskID)
+	tk.Agent, tk.AgentSessionID, tk.AgentTranscript = "omp", "s-old", "/old.jsonl"
+	seedTasks(t, store, tk)
+	return m, store, f
+}
+
+func TestReportState_ReportsStateAndResumeCommand_AndStoresTheSession(t *testing.T) {
+	m, store, f := ompReportFixture(t, "0.9.5")
+
+	got, err := m.ReportState(context.Background(), StateReport{Agent: "omp", TaskID: resumeTaskID, PaneID: "w1:p2", State: "working", SessionID: "s-new"})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	seq := startNow.UnixNano()
+	if want := (ResumeRegistration{PaneID: "w1:p2", Seq: seq}); got != want {
+		t.Fatalf("registration = %+v, want %+v", got, want)
+	}
+	f.assertCalls(t,
+		[]string{"--version"},
+		[]string{
+			"pane", "report-agent", "w1:p2",
+			"--source", "multiroot", "--agent", "omp", "--state", "working",
+			"--seq", strconv.FormatInt(seq, 10),
+			"--agent-session-id", "s-new",
+			"--", "env", "/opt/multiroot", "hook", "relaunch", resumeTaskID,
+		},
+	)
+	if tk := loadState(t, store).Tasks[0]; tk.AgentSessionID != "s-new" || tk.AgentTranscript != "" {
+		t.Fatalf("stored session = %q, transcript = %q, want s-new and none", tk.AgentSessionID, tk.AgentTranscript)
+	}
+}
+
+func TestReportState_ReportsStateOnlyAndSucceeds_WhenHerdr091(t *testing.T) {
+	m, _, f := ompReportFixture(t, "0.9.1")
+
+	if _, err := m.ReportState(context.Background(), StateReport{Agent: "omp", TaskID: resumeTaskID, PaneID: "w1:p2", State: "idle", SessionID: "s-new"}); err != nil {
+		t.Fatal(err)
+	}
+
+	calls := reportAgentCalls(f)
+	if len(calls) != 1 || slices.Contains(calls[0], "--") || !slices.Contains(calls[0], "idle") {
+		t.Fatalf("report-agent calls = %q, want one state report without a resume command", calls)
+	}
+}
+
+func TestReportState_Ignores(t *testing.T) {
+	tests := []struct {
+		name string
+		r    StateReport
+	}{
+		{"unknown task", StateReport{Agent: "omp", TaskID: "ffffffff", PaneID: "w1:p2", State: "idle", SessionID: "s-new"}},
+		{"another pane", StateReport{Agent: "omp", TaskID: resumeTaskID, PaneID: "w1:p9", State: "idle", SessionID: "s-new"}},
+		{"unknown state", StateReport{Agent: "omp", TaskID: resumeTaskID, PaneID: "w1:p2", State: "asleep", SessionID: "s-new"}},
+		{"session id that is not one", StateReport{Agent: "omp", TaskID: resumeTaskID, PaneID: "w1:p2", State: "idle", SessionID: "--evil"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			m, store, f := ompReportFixture(t, "0.9.5")
+			before := loadState(t, store)
+
+			_, err := m.ReportState(context.Background(), tt.r)
+
+			if !errors.Is(err, ErrSessionIgnored) {
+				t.Fatalf("error = %v, want ErrSessionIgnored", err)
+			}
+			assertNoReport(t, f)
+			assertStateUnchanged(t, store, before)
+		})
+	}
+}
+
+func TestReportState_Ignores_WhenTaskRunsAnotherAgent(t *testing.T) {
+	m, _, f, _ := resumeFixture(t, "0.9.5")
+
+	_, err := m.ReportState(context.Background(), StateReport{Agent: "omp", TaskID: resumeTaskID, PaneID: "w1:p2", State: "idle", SessionID: "s-new"})
+
+	if !errors.Is(err, ErrSessionIgnored) {
+		t.Fatalf("error = %v, want ErrSessionIgnored", err)
+	}
+	assertNoReport(t, f)
+}

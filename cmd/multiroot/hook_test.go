@@ -425,3 +425,98 @@ func TestHookWorker_AcceptsFlagEqualsValue_AndQuotesPayloadValues(t *testing.T) 
 		t.Errorf("worker log = %q, want the cwd quoted with its newline escaped", out)
 	}
 }
+
+func newOmpHookFixture(t *testing.T, herdrBody string) (f hookFixture, calls string) {
+	t.Helper()
+	f = newHookFixtureFor(t, "omp")
+	if err := os.MkdirAll(filepath.Dir(f.env.workspaceFile("shop")), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(f.env.workspaceFile("shop"), []byte("name = \"shop\"\n[[repos]]\npath = \""+f.primary+"\"\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "omp"), []byte("#!/bin/sh\necho omp/19.7.0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	calls = filepath.Join(t.TempDir(), "calls.log")
+	fakeHerdrBin(t, `printf '%s\n' "$*" >> '`+calls+`'
+case "$1" in
+--version) echo "herdr 0.9.5";;
+pane) `+herdrBody+`;;
+*) echo "unexpected: $*" >&2; exit 2;;
+esac
+`)
+	return f, calls
+}
+
+const herdrPaneOK = `echo '{"id":"cli:ok","result":{"type":"ok"}}'`
+
+func TestHookOmp_ReportsStateAndStoresSession(t *testing.T) {
+	tests := []struct {
+		state     string
+		logsLine  bool
+		wantState string
+	}{
+		{"idle", true, "--state idle"},
+		{"working", false, "--state working"},
+		{"blocked", false, "--state blocked"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.state, func(t *testing.T) {
+			f, calls := newOmpHookFixture(t, herdrPaneOK)
+
+			stdout, stderr, err := runHook(t, "", "omp", tt.state, "sess-2")
+
+			assertSilentSuccess(t, stdout, stderr, err)
+			b, err := os.ReadFile(calls)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{"pane report-agent " + hookPane + " --source multiroot --agent omp " + tt.wantState + " --seq ", "--agent-session-id sess-2 -- env "} {
+				if !strings.Contains(string(b), want) {
+					t.Errorf("herdr calls = %q, lack %q", b, want)
+				}
+			}
+			if !strings.HasSuffix(strings.TrimSpace(string(b)), " hook relaunch "+hookTaskID) {
+				t.Errorf("herdr calls = %q, want the relaunch command last", b)
+			}
+			if got := f.sessionID(t); got != "sess-2" {
+				t.Errorf("stored session = %q, want sess-2", got)
+			}
+			log := f.hookLog()
+			if has := strings.Contains(log, "omp: registered "+hookTaskID+" "+hookPane+" seq="); has != tt.logsLine {
+				t.Errorf("hook log = %q, registration line = %v, want %v", log, has, tt.logsLine)
+			}
+		})
+	}
+}
+
+func TestHookOmp_LogsAFailure_WhenItReportsIdle(t *testing.T) {
+	f, _ := newOmpHookFixture(t, `echo '{"id":"x","error":{"code":"resume_not_accepted","message":"pane is owned"}}'; exit 1`)
+
+	stdout, stderr, err := runHook(t, "", "omp", "idle", "sess-2")
+
+	assertSilentSuccess(t, stdout, stderr, err)
+	if log := f.hookLog(); !strings.Contains(log, "omp: state not reported:") {
+		t.Errorf("hook log = %q, want the failure", log)
+	}
+}
+
+func TestHookOmp_LogsAndChangesNothing_WhenEnvIsMissing(t *testing.T) {
+	f, calls := newOmpHookFixture(t, herdrPaneOK)
+	t.Setenv("HERDR_PANE_ID", "")
+	before := f.snapshot(t)
+
+	stdout, stderr, err := runHook(t, "", "omp", "idle", "sess-2")
+
+	assertSilentSuccess(t, stdout, stderr, err)
+	f.assertStateUnchanged(t, before)
+	if _, err := os.Stat(calls); err == nil {
+		t.Error("herdr was called")
+	}
+	if log := f.hookLog(); !strings.Contains(log, "HERDR_PANE_ID is not set") {
+		t.Errorf("hook log = %q, want the missing variable", log)
+	}
+}

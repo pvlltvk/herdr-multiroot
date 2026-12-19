@@ -28,6 +28,12 @@ func ompSpec() Spec {
 	return Spec{TaskID: "t1", Dirs: []string{"/w/a", "/w/b", "/w/c"}}
 }
 
+func ompHookSpec() Spec {
+	s := ompSpec()
+	s.Self, s.StateDir = "/opt/my bin/multiroot", "/s"
+	return s
+}
+
 func TestOmpName(t *testing.T) {
 	if got := newOmpFakes().adapter().Name(); got != "omp" {
 		t.Fatalf("Name() = %q, want omp", got)
@@ -65,6 +71,48 @@ func TestOmpStart(t *testing.T) {
 	}
 }
 
+func TestOmpStart_LoadsTheExtension(t *testing.T) {
+	got, err := newOmpFakes().adapter().Start(ompHookSpec())
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertArgv(t, got.Argv, []string{"omp", "-e", "/s/omp-hook.ts", "--session-id", testOmpID, "--add-dir", "/w/b", "--add-dir", "/w/c"})
+	assertOmpExtension(t, got.Files)
+}
+
+func assertOmpExtension(t *testing.T, files map[string][]byte) {
+	t.Helper()
+	if len(files) != 1 {
+		t.Fatalf("Files = %q, want only /s/omp-hook.ts", files)
+	}
+	content, ok := files["/s/omp-hook.ts"]
+	if !ok {
+		t.Fatalf("Files = %q, want /s/omp-hook.ts", files)
+	}
+	for _, want := range []string{
+		`const self = "/opt/my bin/multiroot";`,
+		`spawn(self, ["hook", "omp", state, id]`,
+		`pi.on("session_start"`, `pi.on("session_switch"`, `pi.on("agent_start"`, `pi.on("agent_end"`,
+		`pi.on("tool_approval_requested"`, `pi.on("tool_approval_resolved"`,
+	} {
+		if !strings.Contains(string(content), want) {
+			t.Errorf("extension lacks %q:\n%s", want, content)
+		}
+	}
+}
+
+func TestOmpStart_QuotesTheBinaryPathAsAJSString(t *testing.T) {
+	s := ompHookSpec()
+	s.Self = "/opt/a\"b\\c/multiroot"
+	got, err := newOmpFakes().adapter().Start(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `const self = "/opt/a\"b\\c/multiroot";`; !strings.Contains(string(got.Files["/s/omp-hook.ts"]), want) {
+		t.Errorf("extension lacks %q:\n%s", want, got.Files["/s/omp-hook.ts"])
+	}
+}
+
 func TestOmpStart_NoDirs(t *testing.T) {
 	if _, err := newOmpFakes().adapter().Start(Spec{TaskID: "t1"}); err == nil {
 		t.Fatal("Start without directories succeeded")
@@ -77,7 +125,8 @@ func TestOmpStart_OldOrUnreadableVersionHasNoSessionID(t *testing.T) {
 		version string
 		err     error
 	}{
-		{"older", "omp/19.4.1\n", nil},
+		{"older", "omp/19.5.0\n", nil},
+		{"before --session-id", "omp/19.4.1\n", nil},
 		{"older major", "omp/18.9.9", nil},
 		{"unparsable", "something else", nil},
 		{"empty", "", nil},
@@ -87,16 +136,19 @@ func TestOmpStart_OldOrUnreadableVersionHasNoSessionID(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newOmpFakes()
 			f.version, f.versionErr = tt.version, tt.err
-			got, err := f.adapter().Start(ompSpec())
+			got, err := f.adapter().Start(ompHookSpec())
 			if err != nil {
 				t.Fatal(err)
 			}
 			assertArgv(t, got.Argv, []string{"omp", "--add-dir", "/w/b", "--add-dir", "/w/c"})
+			if len(got.Files) != 0 {
+				t.Errorf("Files = %q, want none without the extension", got.Files)
+			}
 			if got.SessionID != "" {
 				t.Errorf("SessionID = %q, want none", got.SessionID)
 			}
-			if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "omp 19.4.2 or newer") {
-				t.Errorf("Warnings = %q, want one naming omp 19.4.2", got.Warnings)
+			if len(got.Warnings) != 1 || !strings.Contains(got.Warnings[0], "omp 19.5.1 or newer") {
+				t.Errorf("Warnings = %q, want one naming omp 19.5.1", got.Warnings)
 			}
 		})
 	}
@@ -104,11 +156,12 @@ func TestOmpStart_OldOrUnreadableVersionHasNoSessionID(t *testing.T) {
 
 func TestOmpVersionParsing(t *testing.T) {
 	for v, want := range map[string]bool{
-		"omp/19.4.2":        true,
-		"omp/19.4.2-beta.1": true,
+		"omp/19.5.1":        true,
+		"omp/19.5.1-beta.1": true,
+		"omp/19.5.0":        false,
+		"omp/19.4.2":        false,
 		"omp/19.7.0":        true,
 		"omp/20.0.0":        true,
-		"omp/19.4.1":        false,
 		"omp/19.3.9":        false,
 		"omp/19.4":          false,
 		"omp/x.y.z":         false,
@@ -148,6 +201,15 @@ func TestOmpResume(t *testing.T) {
 	}
 }
 
+func TestOmpResume_LoadsTheExtension(t *testing.T) {
+	got, ok := newOmpFakes().adapter().Resume("sess-1", ompHookSpec())
+	if !ok {
+		t.Fatal("Resume = false")
+	}
+	assertArgv(t, got.Argv, []string{"omp", "-e", "/s/omp-hook.ts", "--session-id", "sess-1", "--add-dir", "/w/b", "--add-dir", "/w/c"})
+	assertOmpExtension(t, got.Files)
+}
+
 func TestOmpResume_Refused(t *testing.T) {
 	tests := []struct {
 		name    string
@@ -159,8 +221,8 @@ func TestOmpResume_Refused(t *testing.T) {
 	}{
 		{"no id", "", ompSpec(), "omp/19.7.0", nil, "no session id"},
 		{"no dirs", "s", Spec{}, "omp/19.7.0", nil, "no directories"},
-		{"old omp", "s", ompSpec(), "omp/19.4.1", nil, "omp 19.4.2 or newer"},
-		{"unreadable", "s", ompSpec(), "", errors.New("not found"), "omp 19.4.2 or newer"},
+		{"old omp", "s", ompSpec(), "omp/19.5.0", nil, "omp 19.5.1 or newer"},
+		{"unreadable", "s", ompSpec(), "", errors.New("not found"), "omp 19.5.1 or newer"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

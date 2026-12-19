@@ -48,18 +48,28 @@ app, which says the session is already connected to another device.
 omp is started as:
 
 ```sh
-omp --append-system-prompt <notes text> --session-id <uuid> --add-dir <repo>...
+omp -e <state>/omp-hook.ts --append-system-prompt <notes text> --session-id <uuid> --add-dir <repo>...
 ```
 
-multiroot picks the session id itself and stores it on the task, so omp needs no
-hook and nothing is written anywhere. `--session-id` needs omp 19.4.2 or
-newer; on an older omp (or when `omp --version` fails) the task starts without
-it, with a warning, and cannot be resumed. A resume runs `omp --session-id
-<session> --add-dir <repo>...`, with the notes text passed again: omp does not
-keep them with the session, so notes edited later reach a resumed agent. The
-notes are passed as text, not as a path. Your own omp settings apply as usual.
-The first time omp ever runs on a machine it shows its setup wizard in the
-task's tab; answer it once.
+multiroot picks the session id itself and stores it on the task. It needs omp
+19.5.1 or newer; on an older omp (or when `omp --version` fails) the task
+starts without `--session-id` and the extension, with a warning, and cannot be
+resumed. A resume runs `omp -e <state>/omp-hook.ts --session-id <session>
+--add-dir <repo>...`, with the notes text passed again: omp does not keep them
+with the session, so notes edited later reach a resumed agent. The notes are
+passed as text, not as a path. Your own omp settings apply as usual. The first
+time omp ever runs on a machine it shows its setup wizard in the task's tab;
+answer it once.
+
+`-e` loads a small extension, written by multiroot for this launch (mode 0600,
+in the state directory) and nothing in `~/.omp`. It forwards omp's events to
+`multiroot hook omp <state> <session>`, which tells herdr whether the task is
+`idle`, `working` or `blocked` (waiting for a tool approval), so omp tasks show
+live status in the sidebar, and, on herdr 0.9.2 or newer, registers the relaunch
+command for the session omp is in now, `/new` included. It does this from
+inside omp because herdr drops a registration made before omp runs. Like the
+other hooks it never stops the agent and logs problems to `hook.log`: one line
+for each report of `idle`, which comes once per turn.
 
 multiroot runs whatever `omp` is on `PATH`. A wrapper that sandboxes omp, so
 that the extra repos are hidden or `--session-id` and `--add-dir` are rejected,
@@ -107,9 +117,10 @@ passes 1 MiB. How to read the log is in
   message, not when it opens. A Codex task reopened in a new tab is registered
   at once; one reopened in its own pane is relaunched after a herdr restart
   only once you have sent a message. `Enter` reopens it either way.
-- omp is resumed only on omp 19.4.2 or newer. It has no session hook, so
-  multiroot registers the task for relaunch itself, in the pane, as soon as the
-  task starts; a failure is logged in `hook.log` and the agent starts anyway.
+- omp is resumed only on omp 19.5.1 or newer. Its extension registers the task
+  for relaunch once omp is running, so a task closed before omp shows its first
+  screen is reopened with its stored session but not relaunched by herdr after
+  a restart.
 - herdr refuses a resume command with an apostrophe in it. multiroot records
   its [stable copy](install.md#put-multiroot-on-your-path), or its own path
   when the copy's path has an apostrophe (with a warning); when both have one,
@@ -133,6 +144,13 @@ instead: that brings back the task's repos, env and notes. On herdr 0.9.1 the
 hook only records the session, so that `reopen` can resume it. herdr keeps
 both, the integration's session id and multiroot's resume command, so a
 restored task keeps its repos and env.
+
+omp has an integration too (`herdr integration install omp`), an extension in
+`~/.omp` that reports the status. Do not install it for tasks multiroot
+starts: its extension takes the pane first, so herdr refuses multiroot's resume
+registration (`resume_not_accepted`, in `hook.log`), and after a herdr restart
+herdr resumes the task with plain `omp --resume`, which brings back neither the
+extra repos nor the notes. multiroot's own extension gives the same live status.
 
 Codex asks you to review a hook it has not trusted. After installing the Codex
 integration, run plain `codex` once and trust its hook; until then every

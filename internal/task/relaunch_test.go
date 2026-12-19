@@ -328,7 +328,7 @@ func TestRelaunch_ResumedOmpGetsNotesText(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	want := []string{"omp", "--session-id", "1111-session", "--append-system-prompt", "# notes\nline two\n", "--add-dir", "/src/shop-api"}
+	want := []string{"omp", "-e", filepath.Join(e.store.Dir(), "omp-hook.ts"), "--session-id", "1111-session", "--append-system-prompt", "# notes\nline two\n", "--add-dir", "/src/shop-api"}
 	if got.Action != ReopenResumed || !reflect.DeepEqual(got.Argv, want) {
 		t.Fatalf("Relaunch = %v %q, want resumed %q", got.Action, got.Argv, want)
 	}
@@ -349,7 +349,7 @@ func newOmpRelaunchEnv(t *testing.T) *reopenEnv {
 	return e
 }
 
-func TestRelaunch_RegistersResume_WhenLaunchChoseSession(t *testing.T) {
+func TestRelaunch_StoresChosenSessionWithoutRegistering(t *testing.T) {
 	e := newOmpRelaunchEnv(t)
 
 	got, err := e.relaunch(false)
@@ -360,19 +360,10 @@ func TestRelaunch_RegistersResume_WhenLaunchChoseSession(t *testing.T) {
 	if len(got.Warnings) != 0 {
 		t.Fatalf("Warnings = %q, want none", got.Warnings)
 	}
-	calls := reportAgentCalls(e.f)
-	if len(calls) != 1 {
-		t.Fatalf("report-agent calls = %q, want one", calls)
+	if s := loadState(t, e.store).Tasks[0].AgentSessionID; s != "new-session" {
+		t.Fatalf("stored session = %q, want new-session", s)
 	}
-	call := strings.Join(calls[0], " ")
-	for _, want := range []string{
-		"pane report-agent w1:p2", "--agent omp", "--agent-session-id new-session",
-		"env /opt/multiroot hook relaunch aaaa1111",
-	} {
-		if !strings.Contains(call, want) {
-			t.Errorf("report-agent = %q, lacks %q", call, want)
-		}
-	}
+	assertNoReport(t, e.f)
 }
 
 func TestRelaunch_DoesNotRegisterResume(t *testing.T) {
@@ -399,36 +390,6 @@ func TestRelaunch_DoesNotRegisterResume(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			assertNoReport(t, e.f)
-		})
-	}
-}
-
-func TestRelaunch_Returns_WhenRegisteringFails(t *testing.T) {
-	tests := []struct {
-		name    string
-		version herdrHandler
-		warning bool
-	}{
-		{"herdr cannot relaunch agents", replyWith([]byte("herdr 0.9.1\n")), false},
-		{"herdr is down", failWith([]byte("no server")), true},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newOmpRelaunchEnv(t)
-			e.f.handlers["--version"] = tt.version
-
-			got, err := e.relaunch(false)
-			if err != nil {
-				t.Fatal(err)
-			}
-
-			if len(got.Argv) == 0 || (len(got.Warnings) != 0) != tt.warning {
-				t.Fatalf("Relaunch = %+v, want its command and warning = %v", got, tt.warning)
-			}
-			if s := loadState(t, e.store).Tasks[0].AgentSessionID; s != "new-session" {
-				t.Fatalf("stored session = %q, want new-session", s)
-			}
 			assertNoReport(t, e.f)
 		})
 	}
