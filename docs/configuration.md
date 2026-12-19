@@ -124,6 +124,26 @@ rows = [
 ]
 ```
 
+To tell agents apart in herdr's sidebar, colour its built-in `agent` token per
+agent with a token inline table and `rules`:
+
+```toml
+[ui.sidebar.agents]
+rows = [
+  ["state_icon", "workspace", "tab"],
+  [{ token = "agent", bold = true, rules = [
+    { equals = "claude", fg = "#d97757" },
+    { equals = "codex",  fg = "#10a37f" },
+    { equals = "omp",    fg = "#89b4fa" } ] }],
+  ["$task"],
+]
+```
+
+These colours live in your herdr config: multiroot's tokens carry text only, no
+colour. `fg` takes a hex colour only. This snippet comes from herdr's
+documentation and has not been run by the herdr-multiroot project; check it with
+`herdr config check`. The popup colours agent names by itself.
+
 Rows with nothing to show disappear: `git_status` shows only when the first repo
 is ahead of or behind its upstream, and other workspaces show no `$repos` row;
 to keep herdr's branch for them, add `["branch"]` as another row (multiroot

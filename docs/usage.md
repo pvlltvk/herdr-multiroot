@@ -9,7 +9,9 @@ and how Claude Code and Codex are started in [agents.md](agents.md).
 `prefix+m` (the key binding from the [README](../README.md#install)) opens a
 tree of your workspaces and their tasks with their live status, starting at
 the workspace you are in. `multiroot` with no arguments, run in a terminal,
-shows the same tree.
+shows the same tree. A task's agent name is bold and, for `claude`, `codex` and
+`omp`, coloured (yellow, green, blue); the name is always shown as text too, and
+`multiroot ls` prints plain text.
 
 Beside it (below it in a narrow popup) are the selected row's details: a
 workspace's repos with their branch and `*` for uncommitted changes, or a

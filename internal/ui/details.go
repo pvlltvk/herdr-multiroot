@@ -169,6 +169,10 @@ func (m *treeModel) detailLines(width, height int) []string {
 	for i, l := range out {
 		out[i] = truncate(l, width)
 	}
+	if r.task >= 0 {
+		ts := v.Tasks[r.task]
+		out[0] = m.colorAgent(out[0], ts.Name+" · ", ts.Agent)
+	}
 	return out
 }
 
