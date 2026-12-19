@@ -5,6 +5,14 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- The popup shows each task's agent name in bold and, for `claude`, `codex` and
+  `omp`, in its own colour. The configuration guide shows how to colour the
+  agent in herdr's sidebar too.
+
 ## [0.1.3] - 2026-12-16
 
 ### Changed

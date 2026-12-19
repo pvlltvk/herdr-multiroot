@@ -71,7 +71,9 @@ type TreeOptions struct {
 
 // RunTree shows the tree until the user leaves it.
 func RunTree(o TreeOptions) error {
-	_, err := tea.NewProgram(newTree(o)).Run()
+	m := newTree(o)
+	m.color = true
+	_, err := tea.NewProgram(m).Run()
 	return err
 }
 
@@ -132,6 +134,7 @@ type treeModel struct {
 	loaded bool
 	help   bool
 	err    error
+	color  bool // style agent names; off in tests, which compare plain text
 
 	loading bool // a load is running
 	pending bool // reload once the running load is done
@@ -945,19 +948,39 @@ func (m *treeModel) rowLine(i int) string {
 	if i == m.cursor {
 		marker = "> "
 	}
-	left, right := m.rowText(m.rows[i])
-	return spread(marker+left, right, m.treeWidth())
+	r := m.rows[i]
+	left, right := m.rowText(r)
+	line := spread(marker+left, right, m.treeWidth())
+	if r.task < 0 {
+		return line
+	}
+	ts := m.views[r.ws].Tasks[r.task]
+	return m.colorAgent(line, marker+m.taskRowPrefix(r), ts.Agent)
+}
+
+// colorAgent styles the agent name that follows prefix in an already cut
+// line. Cutting and padding count runes, so styling comes last; a name the
+// cut went through stays plain.
+func (m *treeModel) colorAgent(line, prefix, agent string) string {
+	if !m.color || !strings.HasPrefix(line, prefix+agent) {
+		return line
+	}
+	return prefix + agentStyle(agent).Render(agent) + line[len(prefix+agent):]
+}
+
+func (m *treeModel) taskRowPrefix(r treeRow) string {
+	branch := "├"
+	if r.task == len(m.views[r.ws].Tasks)-1 {
+		branch = "└"
+	}
+	return fmt.Sprintf("  %s %s  ", branch, m.views[r.ws].Tasks[r.task].Name)
 }
 
 func (m *treeModel) rowText(r treeRow) (left, right string) {
 	v := m.views[r.ws]
 	if r.task >= 0 {
 		ts := v.Tasks[r.task]
-		branch := "├"
-		if r.task == len(v.Tasks)-1 {
-			branch = "└"
-		}
-		left = fmt.Sprintf("  %s %s  %s", branch, ts.Name, ts.Agent)
+		left = m.taskRowPrefix(r) + ts.Agent
 		if ts.Isolated {
 			left += "  isolated"
 		}
