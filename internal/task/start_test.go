@@ -53,6 +53,7 @@ func startHandlers(t *testing.T) map[string]herdrHandler {
 	h["tab create"] = replyWith(herdrFixture(t, "tab-create.json"))
 	h["tab focus"] = replyWith(herdrFixture(t, "tab-focus.json"))
 	h["tab close"] = replyWith(herdrFixture(t, "tab-close.json"))
+	h["tab list"] = replyWith(herdrFixture(t, "tab-list.json"))
 	h["pane run"] = replyWith(herdrFixture(t, "tab-focus.json"))
 	return h
 }
@@ -232,6 +233,8 @@ func TestStart_RunsAgentInNewTab_WhenNoStoredWorkspaceID(t *testing.T) {
 		},
 		[]string{"pane", "run", "w1:p2", relaunchCommand(stored.ID, false)},
 		[]string{"tab", "focus", "w1:t2"},
+		[]string{"tab", "list", "--workspace", "w1"},
+		[]string{"tab", "close", "w1:t1"},
 	)
 
 	wantDirs := []string{primary, "/src/shop-api"}

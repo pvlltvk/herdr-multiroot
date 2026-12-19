@@ -737,7 +737,7 @@ func TestReopen_ClosedTask_KeepsNewWorkspace_WhenPaneRunFailsAfterReconciliation
 		}
 	}
 	want := before
-	want.Workspaces = map[string]WorkspaceState{"shop": {HerdrWorkspaceID: "w9"}}
+	want.Workspaces = map[string]WorkspaceState{"shop": {HerdrWorkspaceID: "w9", HomeTabID: "w9:t1"}}
 	want.Tasks = slices.Clone(before.Tasks)
 	for i := range want.Tasks {
 		want.Tasks[i].Herdr = HerdrRef{}

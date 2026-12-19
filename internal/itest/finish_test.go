@@ -46,3 +46,38 @@ func TestFinish(t *testing.T) {
 		t.Error("finishing an unknown task should fail")
 	}
 }
+
+func TestFirstStartClosesHomeTabAndLastFinishEndsTheWorkspace(t *testing.T) {
+	e := newEnv(t)
+	api := e.gitRepo("api")
+	e.mustMultiroot("ws", "add", "shop", api)
+
+	e.mustMultiroot("start", "shop", "t1", "--no-focus")
+	wsID := e.state().Workspaces["shop"].HerdrWorkspaceID
+	tabs := e.tabsByLabel(wsID)
+	if len(tabs) != 1 || len(tabs["t1"]) != 1 {
+		t.Fatalf("tabs after the first start = %+v, want only t1", tabs)
+	}
+	if got := e.state().Workspaces["shop"].HomeTabID; got != "" {
+		t.Errorf("home tab id = %q, want it forgotten once closed", got)
+	}
+
+	e.mustMultiroot("finish", "shop", "t1")
+	list, err := e.herdr.ListWorkspaces(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 0 {
+		t.Errorf("workspaces after finishing the last task = %+v, want none", list)
+	}
+	if e.state().Find("shop", "t1") != nil {
+		t.Error("t1 still in state after finish")
+	}
+
+	e.mustMultiroot("start", "shop", "t2", "--no-focus")
+	if newID := e.state().Workspaces["shop"].HerdrWorkspaceID; newID == "" {
+		t.Fatal("no workspace stored after starting again")
+	} else if tabs := e.tabsByLabel(newID); len(tabs) != 1 || len(tabs["t2"]) != 1 {
+		t.Errorf("tabs after starting in the emptied workspace = %+v, want only t2", tabs)
+	}
+}

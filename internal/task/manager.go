@@ -116,7 +116,7 @@ func (m *Manager) createWorkspace(ctx context.Context, w workspace.Workspace, fo
 		return "", closeOnError(err)
 	}
 	err = m.Store.Update(func(st *State) error {
-		st.Workspaces[w.Name] = WorkspaceState{HerdrWorkspaceID: id}
+		st.Workspaces[w.Name] = WorkspaceState{HerdrWorkspaceID: id, HomeTabID: created.Tab.ID}
 		for i := range st.Tasks {
 			if st.Tasks[i].Workspace == w.Name {
 				st.Tasks[i].Herdr = HerdrRef{}

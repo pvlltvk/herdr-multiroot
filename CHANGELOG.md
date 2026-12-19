@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- The first `start` in a workspace that multiroot opened now closes the idle
+  `home` tab, so the workspace holds only task tabs. The tab stays when you
+  start from inside it, or when you renamed or split it. Finishing the last
+  task now leaves the workspace without tabs, and herdr removes it; opening it
+  or starting a task creates it again.
+
 ## [0.2.0] - 2026-12-20
 
 ### Added
