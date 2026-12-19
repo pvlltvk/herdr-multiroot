@@ -142,8 +142,9 @@ func (m *Manager) reopen(ctx context.Context, o ReopenOpts) (ReopenResult, error
 			return ReopenResult{}, err
 		}
 		// The agent's own hook may not report before the next herdr restart:
-		// Codex runs it with the first message.
-		if action == ReopenResumed {
+		// Codex runs it with the first message. omp's extension registers
+		// once omp runs: herdr drops a registration made before that.
+		if action == ReopenResumed && t.Agent != "omp" {
 			if _, err := m.RegisterResume(ctx, t.ID); err != nil && !errors.Is(err, ErrResumeUnsupported) {
 				res.Warnings = append(res.Warnings, fmt.Sprintf("the agent will not be resumed after a herdr restart until it reports its session: %v", err))
 			}

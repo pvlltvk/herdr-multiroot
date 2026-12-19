@@ -24,7 +24,8 @@ status, starting at the workspace you are in:
 - Workspaces kept as TOML files: create them in the popup or from a shell, or
   import a VS Code `.code-workspace` file.
 - One [Claude Code](https://claude.com/claude-code) or
-  [Codex](https://github.com/openai/codex) agent per task, each in its own
+  [Codex](https://github.com/openai/codex) or
+  [omp](https://github.com/can1357/oh-my-pi) agent per task, each in its own
   herdr tab.
 - Isolated tasks: a git worktree per repo on one task branch, with files to
   copy in and setup commands to run before the agent starts.
@@ -43,8 +44,8 @@ status, starting at the workspace you are in:
   example from the git-core PPA)
 - Linux or macOS, on amd64 or arm64, for the prebuilt binary; Go 1.27 only to
   build from source (see [docs/install.md](docs/install.md#what-the-install-needs))
-- Claude Code (`claude`) or the Codex CLI (`codex`) on `PATH`; Codex tasks
-  resume only on Codex 0.167 or newer
+- Claude Code (`claude`), the Codex CLI (`codex`) or omp (`omp`) on `PATH`; Codex
+  tasks resume only on Codex 0.167 or newer, omp tasks on omp 19.5.1 or newer
 - One herdr session (see
   [troubleshooting](docs/troubleshooting.md#tasks-show-in-the-wrong-workspace-or-tab))
 
@@ -100,7 +101,7 @@ in [docs/install.md](docs/install.md) too.
   resume and reopen, and every CLI command.
 - [Configuration](docs/configuration.md): the workspace file, where multiroot
   keeps its files, and the herdr sidebar fields.
-- [Agents](docs/agents.md): how Claude Code and Codex are started, the session
+- [Agents](docs/agents.md): how Claude Code, Codex and omp are started, the session
   hook, resume limits and herdr's optional agent integrations.
 - [Troubleshooting](docs/troubleshooting.md): install failures, tasks that do
   not come back, and other problems.

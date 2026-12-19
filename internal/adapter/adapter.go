@@ -19,12 +19,15 @@ type Spec struct {
 
 // Launch is the command to run in the task's pane, the extra environment
 // it needs, files that must exist before it runs, and warnings for the
-// user about what this launch lacks.
+// user about what this launch lacks. SessionID is the agent session the
+// launcher chose for a new conversation, for agents that take the id on the
+// command line; "" when the agent picks its own.
 type Launch struct {
-	Argv     []string
-	Env      []string          // KEY=value
-	Files    map[string][]byte // absolute path to content
-	Warnings []string
+	Argv      []string
+	SessionID string
+	Env       []string          // KEY=value
+	Files     map[string][]byte // absolute path to content
+	Warnings  []string
 }
 
 // Adapter knows how to start one coding agent.
@@ -45,8 +48,11 @@ type ResumeExplainer interface {
 
 // Builtin returns the adapters shipped with multiroot, keyed by name.
 func Builtin() map[string]Adapter {
-	return map[string]Adapter{"claude": Claude(), "codex": builtinCodex}
+	return map[string]Adapter{"claude": Claude(), "codex": builtinCodex, "omp": builtinOmp}
 }
 
 // builtinCodex is shared so `codex --version` runs at most once per process.
 var builtinCodex = NewCodex(codexVersion, codexUserInstructions)
+
+// builtinOmp is shared so `omp --version` runs at most once per process.
+var builtinOmp = NewOmp(ompVersion, newOmpID)

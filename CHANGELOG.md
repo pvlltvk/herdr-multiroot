@@ -12,6 +12,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The popup shows each task's agent name in bold and, for `claude`, `codex` and
   `omp`, in its own colour. The configuration guide shows how to colour the
   agent in herdr's sidebar too.
+- omp (`omp`, oh-my-pi) as a third agent: `default_agent = "omp"` or
+  `start --agent omp`. It needs omp 19.5.1 or newer; the workspace notes are
+  sent again on every resume.
+- Live status for omp tasks (idle, working, blocked) and their resume
+  registration, both from a small per-task extension passed with `omp -e`:
+  herdr drops a resume command registered before omp runs, so it is registered
+  from inside omp. Do not install `herdr integration install omp` for these
+  tasks, as it takes the pane first.
 
 ## [0.1.3] - 2026-12-16
 

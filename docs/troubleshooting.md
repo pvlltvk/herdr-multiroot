@@ -31,9 +31,10 @@ retry.
 
 Look in `hook.log` in the state directory
 (`~/.local/state/herdr/plugins/multiroot/hook.log`). Each line starts with a
-UTC time, then the agent (`claude:` or `codex:`), and says what the agent's
+UTC time, then the agent (`claude:`, `codex:` or `omp:`), and says what the agent's
 session hook did: `stored session <session> for task <task-id>`, `registered
-<task-id> <pane> seq=<n>`, or `resume not registered: <reason>`. Lines that
+<task-id> <pane> seq=<n>`, or `resume not registered: <reason>` (omp says
+`state not reported: <reason>`, once per turn). Lines that
 start with `relaunch <task-id>:` instead are the warnings of a relaunch, such
 as a conversation whose transcript is gone. The task id is the `id` that
 `multiroot ls --json` shows. For example:

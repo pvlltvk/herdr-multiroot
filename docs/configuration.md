@@ -12,7 +12,7 @@ Workspaces live in `$XDG_CONFIG_HOME/herdr/plugins/config/multiroot/workspaces/<
 
 ```toml
 name = "shop"
-default_agent = "claude"        # or "codex"
+default_agent = "claude"        # or "codex", "omp"
 isolate = false                 # default for new tasks: own worktrees or not
 notes = "~/notes/shop.md"       # passed to the agent as extra instructions (Codex: after your own developer_instructions)
 env = { FOO = "bar" }           # set in every task's tab
@@ -35,7 +35,7 @@ not show.
 | Field | Default | Meaning |
 |-------|---------|---------|
 | `name` | the file name | The workspace name; it must be the file's own (`shop.toml` is `shop`). Up to 64 lower-case letters, digits and dashes, starting with a letter or digit. |
-| `default_agent` | `claude` | The agent for new tasks: `claude` or `codex`. `start --agent` and the start form override it. |
+| `default_agent` | `claude` | The agent for new tasks: `claude`, `codex` or `omp`. `start --agent` and the start form override it. |
 | `isolate` | `false` | Whether new tasks get their own worktrees. `start --isolate`/`--no-isolate` and the start form override it. |
 | `notes` | none | A file passed to the agent as extra instructions: absolute or `~/…`. It must exist when a task starts, is reopened or is relaunched after a herdr restart. See [agents.md](agents.md#how-a-task-starts-its-agent) for how each agent gets it. |
 | `env` | none | Variables set in every task's tab; also passed to herdr when multiroot creates the workspace with its `home` tab. A relaunch after a herdr restart sets them again. |

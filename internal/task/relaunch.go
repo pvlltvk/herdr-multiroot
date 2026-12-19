@@ -21,7 +21,9 @@ type Relaunch struct {
 
 // Relaunch works out, at launch time, how to bring back the agent of task
 // taskID: resumed when its session is known and not fresh, else started
-// anew. It writes the agent's launch files, so the command can run at once.
+// anew, with the session id the adapter chose stored on the task, so a task
+// closed before its agent reports can still be resumed. It writes the
+// agent's launch files, so the command can run at once.
 // Reopen and herdr's resume after a restart run it through `hook relaunch`,
 // which keeps the env values out of shell history and herdr's session file.
 func (m *Manager) Relaunch(_ context.Context, taskID string, fresh bool) (Relaunch, error) {
@@ -48,6 +50,20 @@ func (m *Manager) Relaunch(_ context.Context, taskID string, fresh bool) (Relaun
 	}
 	if err := writeLaunchFiles(launch.Files); err != nil {
 		return Relaunch{}, err
+	}
+	if launch.SessionID != "" {
+		err := m.Store.Update(func(st *State) error {
+			stored := st.FindID(t.ID)
+			if stored == nil {
+				return fmt.Errorf("%w: %s", ErrTaskNotFound, t.ID)
+			}
+			stored.AgentSessionID, stored.AgentTranscript = launch.SessionID, ""
+			stored.UpdatedAt = m.now()
+			return nil
+		})
+		if err != nil {
+			return Relaunch{}, fmt.Errorf("task %s: store session %s: %w", name, launch.SessionID, err)
+		}
 	}
 	return Relaunch{Dir: t.Dirs[0], Argv: launch.Argv, Env: taskEnv(t, w, launch), Action: action, Warnings: launch.Warnings}, nil
 }

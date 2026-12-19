@@ -387,6 +387,27 @@ func TestReopen_ClosedTask_CreatesTabAndRunsStart_WhenNoSessionStored(t *testing
 	}
 }
 
+func TestReopen_ResumedOmpIsNotRegisteredBeforeItRuns(t *testing.T) {
+	e := newReopenEnv(t, StatusClosed)
+	ad := newFakeAdapter("omp")
+	ad.resume = &adapter.Launch{Argv: []string{"omp", "--session-id", "sess-aaaa1111"}}
+	e.m.Adapters = map[string]adapter.Adapter{"omp": ad}
+	e.task.Agent = "omp"
+	if err := e.store.Update(func(st *State) error { st.Tasks[0] = e.task; return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := e.reopen(ReopenOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if res.Action != ReopenResumed {
+		t.Fatalf("Action = %q, want %q", res.Action, ReopenResumed)
+	}
+	assertNoReport(t, e.f)
+}
+
 func TestReopen_ClosedTask_Resumes_WhenSessionStored(t *testing.T) {
 	e := newReopenEnv(t, StatusClosed)
 	e.ad.resume = &adapter.Launch{Argv: []string{"claude", "--resume", "sess-aaaa1111"}, Env: []string{"R=1"}}
