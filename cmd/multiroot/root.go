@@ -13,7 +13,7 @@ import (
 	"github.com/pvlltvk/herdr-multiroot/internal/ui"
 )
 
-const version = "0.2.0"
+const version = "0.2.1"
 
 func newRootCmd() *cobra.Command {
 	cmd := &cobra.Command{

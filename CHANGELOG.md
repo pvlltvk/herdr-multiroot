@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-20
+
 ### Changed
 
 - The first `start` in a workspace that multiroot opened now closes the idle
@@ -119,6 +121,7 @@ First release.
   `herdr plugin install pvlltvk/herdr-multiroot --ref v0.1.0` and checked
   against the release's `SHA256SUMS`.
 
+[0.2.1]: https://github.com/pvlltvk/herdr-multiroot/releases/tag/v0.2.1
 [0.2.0]: https://github.com/pvlltvk/herdr-multiroot/releases/tag/v0.2.0
 [0.1.3]: https://github.com/pvlltvk/herdr-multiroot/releases/tag/v0.1.3
 [0.1.2]: https://github.com/pvlltvk/herdr-multiroot/releases/tag/v0.1.2
