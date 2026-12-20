@@ -190,8 +190,8 @@ func TestStartConcurrent(t *testing.T) {
 		t.Fatalf("workspaces = %+v, want exactly one shop", list)
 	}
 	tabs := e.tabsByLabel(list[0].ID)
-	if len(tabs["a"]) != 1 || len(tabs["b"]) != 1 || len(tabs["home"]) != 1 {
-		t.Errorf("tabs = %+v, want home, a and b once each", tabs)
+	if len(tabs["a"]) != 1 || len(tabs["b"]) != 1 || len(tabs) != 2 {
+		t.Errorf("tabs = %+v, want a and b once each and no home tab", tabs)
 	}
 	if n := len(e.state().Tasks); n != 2 {
 		t.Errorf("%d tasks in state, want 2", n)

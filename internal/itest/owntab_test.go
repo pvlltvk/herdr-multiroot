@@ -55,8 +55,13 @@ func (e *env) assertFinishedForGood(tk task.Task) {
 	if _, err := os.Stat(tk.Dirs[0]); !os.IsNotExist(err) {
 		e.t.Errorf("worktree %s still there: %v", tk.Dirs[0], err)
 	}
+	// t1 is the workspace's only tab, so closing it takes the workspace too.
 	eventually(e.t, 10*time.Second, "t1's tab to be closed", func() bool {
-		for _, tab := range e.tabsOf("shop") {
+		tabs, err := e.herdr.ListTabs(context.Background(), tk.Herdr.WorkspaceID)
+		if err != nil {
+			return true
+		}
+		for _, tab := range tabs {
 			if tab.ID == tk.Herdr.TabID {
 				return false
 			}

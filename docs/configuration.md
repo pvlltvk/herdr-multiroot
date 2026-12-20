@@ -38,7 +38,7 @@ not show.
 | `default_agent` | `claude` | The agent for new tasks: `claude`, `codex` or `omp`. `start --agent` and the start form override it. |
 | `isolate` | `false` | Whether new tasks get their own worktrees. `start --isolate`/`--no-isolate` and the start form override it. |
 | `notes` | none | A file passed to the agent as extra instructions: absolute or `~/…`. It must exist when a task starts, is reopened or is relaunched after a herdr restart. See [agents.md](agents.md#how-a-task-starts-its-agent) for how each agent gets it. |
-| `env` | none | Variables set in every task's tab; also passed to herdr when multiroot creates the workspace with its `home` tab. A relaunch after a herdr restart sets them again. |
+| `env` | none | Variables set in every task's tab; also passed to herdr when multiroot creates the workspace with its `home` tab (the first `start` closes that tab). A relaunch after a herdr restart sets them again. |
 | `[[repos]]` | | At least one. The first is primary: the agent starts there, and the others are added to its context. |
 | `path` | required | The repo: absolute or `~/…`, an existing git repo. |
 | `name` | the path's last element | The repo's folder name in an isolated task's worktree directory, and its name in the popup and the sidebar. Needed when two repos' basenames clash. |

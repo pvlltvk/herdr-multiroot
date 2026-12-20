@@ -157,15 +157,20 @@ typed as they are.
 ### Open a workspace
 
 `Enter` on a workspace, or `multiroot open shop`, opens the workspace in herdr
-(with a `home` tab in the primary repo) without starting a task, or goes to it
-when it is open. Switch between agents with herdr's sidebar and agent list.
+(with a `home` shell tab in the primary repo) without starting a task, or goes
+to it when it is open. The first task you start in a workspace multiroot opened
+closes the `home` tab, so the workspace holds only task tabs; it stays when you
+start from inside it, or when you renamed or split it. Switch between agents
+with herdr's sidebar and agent list.
 
 ### Finish a task
 
 Closing a task's tab only stops its agent; the task and its worktrees stay,
 and the tree shows it as `closed` (see [Resume and reopen](#resume-and-reopen)).
 Finish it with `F` in the popup or `multiroot finish <workspace> <task>`. You
-can finish a task from its own tab: its tab is closed last.
+can finish a task from its own tab: its tab is closed last. Finishing the last
+task leaves the workspace without tabs, and herdr then removes it; opening it
+or starting a task creates it again.
 
 Finishing an isolated task removes its worktrees. A branch with commits is
 kept (finish says so); a branch with nothing new is deleted. If a worktree

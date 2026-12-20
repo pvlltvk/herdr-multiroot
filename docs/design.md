@@ -17,14 +17,14 @@ Platforms: Linux and macOS. A single static Go binary plus a `herdr-plugin.toml`
 | herdr-multiroot | herdr | Notes |
 | --- | --- | --- |
 | Workspace (group of repos) | Workspace, label = workspace name | Created when the workspace is opened; its directory is the primary repo |
-| — | Tab `home` in that workspace | Plain shell in the primary repo, created with the workspace |
+| — | Tab `home` in that workspace | Plain shell in the primary repo, created with the workspace; the first `start` closes it, `open` keeps it |
 | Task (one agent) | Tab in the workspace, label = task name | Tab directory is the primary repo or its worktree; the agent runs in the tab's root pane |
 | Task status | Tab `agent_status`, rolled up to the workspace | Read from herdr; herdr-multiroot does not detect status itself |
 
 What the user sees in herdr's sidebar:
 
 ```
-spaces                      tabs: home │ fix-auth │ add-cache
+spaces                      tabs: fix-auth │ add-cache
 ● shop        ← blocked if any of its agents is blocked
 · infra
 agents (grouped)
@@ -114,6 +114,7 @@ Form: task name (required, slug, unique within the workspace), adapter (default:
 5. **Save the task** with its herdr ids. The pane's command reads it, and the ops lock stays held until start returns, so the session hook's worker waits for the saved task. If the save fails, the tab is closed and nothing is typed.
 6. **Launch:** `herdr pane run <pane_id> "<abs multiroot> hook relaunch <id>"` (see "Relaunch"), which works out the adapter's start command and execs it, so start, reopen and herdr's restart share one launch path and repo paths and notes stay out of shell history. The adapter's start command is still computed in start, for its warnings, its env on the tab and its launch files. If typing fails, the tab is closed and the task removed from state again with its worktrees (kept when the tab cannot be closed, see "Typed text"). The pane is the user's shell, so the user is back at a prompt when the agent exits. For an isolated task whose repos have `setup`, the command is `sh -c 'export PAGER=cat GIT_PAGER=cat; set -e; mr_run() { … }; mr_run "cd <wt1>"; mr_run "<setup1>"; …' && <abs multiroot> hook relaunch <id>`, where `mr_run` prints a line as `+ <line>` and `eval`s it, so each setup line is parsed on its own (a `#` comment or a trailing `;` ends with its line; since the command is typed as one line, a line with a control character is passed through `printf %b` with each byte of every control character as `\0ooo` and `\` as `\\`, so a C1 character comes back as its two UTF-8 bytes; a trailing newline survives the command substitution through an `x` that `mr_runx` strips; NUL is refused, by workspace validation and before start creates anything): setup runs visibly, in POSIX sh whatever the user's shell is (PATH and env are inherited; aliases are not), without a pager (the pane is a terminal, so `git log` would otherwise wait for a key; the agent keeps the user's pager), and a failing line stops it before the agent starts. The task and its worktrees stay; the user fixes it in the pane.
 7. Focus the tab (`herdr tab focus`) unless started from the CLI with `--no-focus`.
+8. **Close the `home` tab.** herdr always creates a first tab with a workspace, and multiroot renames it `home`, so a workspace would otherwise keep an idle shell beside its tasks and, after the last task, hold only that shell. The workspace's stored `home_tab_id` (set when multiroot created the workspace, so a workspace opened by an older version has none and keeps its tab) marks it. After the task is saved and typed, start lists the workspace's tabs and closes the tab only when there are exactly two, the stored one (still labelled `home`, number 1, one pane) and the new task tab. Anything else (renamed, split, not first, other tabs open, already gone) is left alone and forgotten for good. It is also left, but kept for a later start, when the caller runs in it (`multiroot start` from the home shell, or the popup opened there), since closing it would end the caller. A failure to list or close is a warning and the start stands; a failed start never closes it. After a close the id is cleared, so later starts do not look again. `open` and `reopen` never close it: `open` has no task to replace it, and a reopen into a workspace multiroot had to recreate leaves its `home` tab, which the next start then leaves alone as the workspace has other tabs.
 
 **Typed text.** Nothing typed into a pane may hold a control character, since the pane would read it as a key. Start builds the full text it will type right after planning the worktrees and refuses it (`ErrControlCharacter`) before launch files, worktrees, the herdr workspace or the tab exist; reopen does the same for its text before anything changes. Every text typed into a pane then goes through `Manager.typeInPane`, which refuses it once more, as a last guard. Words are quoted by `adapter.ShellJoin` so that POSIX shells, bash, zsh and fish read them alike: fish treats `\'` and `\\` as escapes even inside single quotes, so a path such as `a\'; echo x; #` broke out of POSIX quoting there; `'` and `\` now go in double quotes (`"'"`, `"\\"`), the rest in single quotes. If typing fails, start closes the tab and removes the task and its worktrees; if the tab cannot be closed either, herdr may have typed the command and the agent may run, so the task and its worktrees are kept and the error says to finish it.
 
@@ -159,7 +160,7 @@ H is the sha256 of the compact JSON, keys sorted and no HTML escaping, of `{"eve
 
 ## Opening a workspace
 
-If the stored herdr `workspace_id` still exists with the workspace's name as its label, focus it. Otherwise `herdr workspace create --cwd <primary_repo> --label <name> --env K=V…`, rename its first tab to `home` (`herdr tab rename <tab_id> home`), store the id. If the rename or storing the id fails, the new workspace is closed again, so a retry does not leave a second one behind.
+If the stored herdr `workspace_id` still exists with the workspace's name as its label, focus it. Otherwise `herdr workspace create --cwd <primary_repo> --label <name> --env K=V…`, rename its first tab to `home` (`herdr tab rename <tab_id> home`), store the id and the home tab's id. If the rename or storing the id fails, the new workspace is closed again, so a retry does not leave a second one behind.
 
 ## Finishing a task
 
@@ -169,6 +170,8 @@ Finish works from the task's state (worktree paths, branch, bases), so a repo dr
 2. Close the tab if open (`herdr tab close`), unless finish runs inside it: herdr ends a tab's panes with it, and a popup with the tab it was opened from, so that would kill finish halfway. The caller's tab is the popup's `HERDR_PLUGIN_CONTEXT_JSON` → `tab_id`, else the tab of `HERDR_PANE_ID` (`herdr pane list`). Then finish skips this step, and the caller closes the tab after step 4: `multiroot finish` once it has printed its notes, the popup when a key dismisses them.
 3. Remove the worktrees (`git worktree remove --force`, after the check above; a worktree whose directory is gone is pruned). Git runs in the repo's common git dir, so worktrees of a bare repo or a separate git dir work too. Delete the branch only if it had no commits beyond the base, with `git update-ref -d refs/heads/<branch> <commit from step 1>` so a branch that moved meanwhile is kept (that repo fails and finish can run again); otherwise keep it and say `kept branch … in <repo> (N commits)`. `--force` never deletes a branch with commits. Every repo is tried; if one fails, the errors are reported and the task stays so finish can run again.
 4. Remove the task from state.
+
+Because the first start closes the `home` tab, the last task's tab is usually the workspace's only one, and herdr removes a workspace when its last tab closes (verified on herdr 0.9.5: `workspace list` is then empty). The stored workspace id no longer matches a listed workspace, so the next `open`, `start` or `reopen` creates the workspace again, with a new `home` tab. The caller's tab is still closed last, after step 4, so finish completes before the workspace goes.
 
 ## Reopening a task
 

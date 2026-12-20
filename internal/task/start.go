@@ -187,6 +187,9 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("task started, but its tab could not be focused: %v", err))
 		}
 	}
+	if warning := m.closeHomeTab(ctx, w.Name, wsID, t.Herdr.TabID); warning != "" {
+		res.Warnings = append(res.Warnings, warning)
+	}
 	if isolate {
 		res.Warnings = append(res.Warnings, uncommittedWarnings(ctx, wts)...)
 		return res, nil
@@ -202,6 +205,54 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 			"checkouts are shared with other task(s) %s; agents edit the same files", strings.Join(shared, ", ")))
 	}
 	return res, nil
+}
+
+// closeHomeTab closes the tab herdr created with the workspace once the
+// workspace's first task tab exists, so the workspace holds only task tabs.
+// It leaves the tab when the caller runs in it, and for good when it is not
+// the idle shell multiroot made: renamed, split, not first, or not alone
+// besides the task's tab. A failure is only a warning, since the task
+// already runs. The caller must hold the ops lock.
+func (m *Manager) closeHomeTab(ctx context.Context, name, wsID, taskTab string) string {
+	st, err := m.Store.Load()
+	if err != nil {
+		return fmt.Sprintf("task started, but its workspace's home tab was not checked: %v", err)
+	}
+	homeTab := st.Workspaces[name].HomeTabID
+	if homeTab == "" {
+		return ""
+	}
+	own, err := m.inCallersTab(ctx, homeTab)
+	if err != nil {
+		return fmt.Sprintf("task started, but the home tab was left open: %v", err)
+	}
+	if own {
+		return ""
+	}
+	tabs, err := m.Herdr.ListTabs(ctx, wsID)
+	if err != nil {
+		return fmt.Sprintf("task started, but the home tab was left open: %v", err)
+	}
+	// A herdr restart can hand out a closed tab's id again, so the id alone
+	// does not prove this is still the tab multiroot created.
+	idle := len(tabs) == 2 && slices.ContainsFunc(tabs, func(tab herdr.Tab) bool {
+		return tab.ID == homeTab && tab.Label == homeTabLabel && tab.Number == 1 && tab.PaneCount == 1
+	}) && slices.ContainsFunc(tabs, func(tab herdr.Tab) bool { return tab.ID == taskTab })
+	if idle {
+		if err := m.Herdr.CloseTab(ctx, homeTab); err != nil && !errors.Is(err, herdr.ErrTabNotFound) {
+			return fmt.Sprintf("task started, but the home tab could not be closed: %v", err)
+		}
+	}
+	err = m.Store.Update(func(st *State) error {
+		ws := st.Workspaces[name]
+		ws.HomeTabID = ""
+		st.Workspaces[name] = ws
+		return nil
+	})
+	if err != nil {
+		return fmt.Sprintf("task started, but the home tab was not forgotten: %v", err)
+	}
+	return ""
 }
 
 // undoTyped undoes a start whose command could not be typed. herdr may have

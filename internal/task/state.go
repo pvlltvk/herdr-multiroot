@@ -40,6 +40,9 @@ type Task struct {
 // WorkspaceState is what multiroot remembers about an opened workspace.
 type WorkspaceState struct {
 	HerdrWorkspaceID string `json:"herdr_workspace_id,omitempty"`
+	// HomeTabID is the tab herdr created with the workspace, until a start
+	// closes it or leaves it for good.
+	HomeTabID string `json:"home_tab_id,omitempty"`
 }
 
 // State is the content of state.json.
