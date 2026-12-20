@@ -18,7 +18,7 @@ The README lists what multiroot needs to run:
 ## Install a release
 
 ```sh
-herdr plugin install pvlltvk/herdr-multiroot --ref v0.2.0
+herdr plugin install pvlltvk/herdr-multiroot --ref v0.2.1
 ```
 
 herdr fetches that tag and runs the plugin's build, `scripts/build.sh`, which
