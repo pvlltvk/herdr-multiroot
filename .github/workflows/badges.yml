@@ -1,0 +1,65 @@
+name: Badges
+
+# Publishes the number of passing tests (subtests included) and the coverage
+# as two shields.io endpoint files on the `badges` branch, which the README
+# badges read. The branch holds one commit that each run replaces, so it never
+# grows. Only a push to main runs this: a pull request never gets the write
+# token.
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: badges
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  badges:
+    name: Update badges
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Run the unit tests
+        run: go test -json -coverprofile="$RUNNER_TEMP/cover.out" ./... > "$RUNNER_TEMP/test.json"
+      - name: Write the badge files
+        run: |
+          set -euo pipefail
+          out="$RUNNER_TEMP/badges"
+          mkdir -p "$out"
+          tests=$(jq -s '[.[] | select(.Action == "pass" and .Test != null)] | length' "$RUNNER_TEMP/test.json")
+          cover=$(go tool cover -func="$RUNNER_TEMP/cover.out" | awk 'END { print $3 }')
+          pct=${cover%\%}
+          color=brightgreen
+          if [ "${pct%.*}" -lt 80 ]; then color=yellow; fi
+          if [ "${pct%.*}" -lt 60 ]; then color=orange; fi
+          jq -n --arg m "$tests" '{schemaVersion: 1, label: "tests", message: $m, color: "brightgreen"}' > "$out/tests.json"
+          jq -n --arg m "$cover" --arg c "$color" '{schemaVersion: 1, label: "coverage", message: $m, color: $c}' > "$out/coverage.json"
+          cat "$out/tests.json" "$out/coverage.json"
+      - name: Publish to the badges branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/badges"
+          git init --quiet --initial-branch=badges
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add tests.json coverage.json
+          git commit --quiet -m "Badges for ${GITHUB_SHA::7}"
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          echo "::add-mask::$auth"
+          git -c "http.https://github.com/.extraheader=Authorization: basic $auth" \
+            push --force "https://github.com/${GITHUB_REPOSITORY}.git" badges
