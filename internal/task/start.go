@@ -187,7 +187,7 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("task started, but its tab could not be focused: %v", err))
 		}
 	}
-	if warning := m.closeHomeTab(ctx, w.Name, wsID, t.Herdr.TabID); warning != "" {
+	if warning := m.closeHomeTab(ctx, "started", w.Name, wsID, t.Herdr.TabID); warning != "" {
 		res.Warnings = append(res.Warnings, warning)
 	}
 	if isolate {
@@ -212,11 +212,12 @@ func (m *Manager) start(ctx context.Context, o StartOpts) (StartResult, error) {
 // It leaves the tab when the caller runs in it, and for good when it is not
 // the idle shell multiroot made: renamed, split, not first, or not alone
 // besides the task's tab. A failure is only a warning, since the task
-// already runs. The caller must hold the ops lock.
-func (m *Manager) closeHomeTab(ctx context.Context, name, wsID, taskTab string) string {
+// already runs; did is the caller's verb in those warnings. The caller must
+// hold the ops lock.
+func (m *Manager) closeHomeTab(ctx context.Context, did, name, wsID, taskTab string) string {
 	st, err := m.Store.Load()
 	if err != nil {
-		return fmt.Sprintf("task started, but its workspace's home tab was not checked: %v", err)
+		return fmt.Sprintf("task %s, but its workspace's home tab was not checked: %v", did, err)
 	}
 	homeTab := st.Workspaces[name].HomeTabID
 	if homeTab == "" {
@@ -224,14 +225,14 @@ func (m *Manager) closeHomeTab(ctx context.Context, name, wsID, taskTab string) 
 	}
 	own, err := m.inCallersTab(ctx, homeTab)
 	if err != nil {
-		return fmt.Sprintf("task started, but the home tab was left open: %v", err)
+		return fmt.Sprintf("task %s, but the home tab was left open: %v", did, err)
 	}
 	if own {
 		return ""
 	}
 	tabs, err := m.Herdr.ListTabs(ctx, wsID)
 	if err != nil {
-		return fmt.Sprintf("task started, but the home tab was left open: %v", err)
+		return fmt.Sprintf("task %s, but the home tab was left open: %v", did, err)
 	}
 	// A herdr restart can hand out a closed tab's id again, so the id alone
 	// does not prove this is still the tab multiroot created.
@@ -240,7 +241,7 @@ func (m *Manager) closeHomeTab(ctx context.Context, name, wsID, taskTab string) 
 	}) && slices.ContainsFunc(tabs, func(tab herdr.Tab) bool { return tab.ID == taskTab })
 	if idle {
 		if err := m.Herdr.CloseTab(ctx, homeTab); err != nil && !errors.Is(err, herdr.ErrTabNotFound) {
-			return fmt.Sprintf("task started, but the home tab could not be closed: %v", err)
+			return fmt.Sprintf("task %s, but the home tab could not be closed: %v", did, err)
 		}
 	}
 	err = m.Store.Update(func(st *State) error {
@@ -250,7 +251,7 @@ func (m *Manager) closeHomeTab(ctx context.Context, name, wsID, taskTab string) 
 		return nil
 	})
 	if err != nil {
-		return fmt.Sprintf("task started, but the home tab was not forgotten: %v", err)
+		return fmt.Sprintf("task %s, but the home tab was not forgotten: %v", did, err)
 	}
 	return ""
 }
