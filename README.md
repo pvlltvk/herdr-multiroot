@@ -1,5 +1,15 @@
 # herdr-multiroot
 
+[![CI](https://github.com/pvlltvk/herdr-multiroot/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/pvlltvk/herdr-multiroot/actions/workflows/ci.yml)
+[![Vulnerability scan](https://github.com/pvlltvk/herdr-multiroot/actions/workflows/vuln.yml/badge.svg)](https://github.com/pvlltvk/herdr-multiroot/actions/workflows/vuln.yml)
+[![Release](https://img.shields.io/github/v/release/pvlltvk/herdr-multiroot)](https://github.com/pvlltvk/herdr-multiroot/releases/latest)
+[![Tests](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fpvlltvk%2Fherdr-multiroot%2Fbadges%2Ftests.json)](https://github.com/pvlltvk/herdr-multiroot/actions/workflows/ci.yml)
+[![Coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2Fpvlltvk%2Fherdr-multiroot%2Fbadges%2Fcoverage.json)](https://github.com/pvlltvk/herdr-multiroot/actions/workflows/ci.yml)
+[![Go](https://img.shields.io/github/go-mod/go-version/pvlltvk/herdr-multiroot)](go.mod)
+[![herdr](https://img.shields.io/badge/herdr-%E2%89%A5%200.9.1-blue)](docs/install.md)
+[![Platforms](https://img.shields.io/badge/platforms-linux%20%7C%20macOS-lightgrey)](docs/install.md)
+[![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
+
 Multi-repo workspaces for [herdr](https://herdr.dev). A workspace is a named
 group of git repositories, like a VS Code multi-root workspace. Each task in a
 workspace is one coding agent running in its own herdr tab, started in the
