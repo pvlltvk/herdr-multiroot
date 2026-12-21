@@ -160,7 +160,8 @@ typed as they are.
 (with a `home` shell tab in the primary repo) without starting a task, or goes
 to it when it is open. The first task you start in a workspace multiroot opened
 closes the `home` tab, so the workspace holds only task tabs; it stays when you
-start from inside it, or when you renamed or split it. Switch between agents
+start from inside it, or when you renamed or split it. Reopening a task
+into a workspace multiroot had to recreate does the same. Switch between agents
 with herdr's sidebar and agent list.
 
 ### Finish a task

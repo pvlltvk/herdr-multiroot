@@ -685,6 +685,7 @@ func TestReopen_ClosedTask_CreatesWorkspaceAndClearsRefs_WhenWorkspaceGone(t *te
 			"--env", "MULTIROOT_TASK_ID=aaaa1111", "--env", "A=1", "--env", "B=2",
 		},
 		[]string{"pane", "run", "w9:p7", relaunchCommand("aaaa1111", false)},
+		[]string{"tab", "list", "--workspace", "w9"},
 	)
 	st := loadState(t, e.store)
 	if got := st.Workspaces["shop"].HerdrWorkspaceID; got != "w9" {
@@ -1110,5 +1111,70 @@ func TestReopen_StartsFreshWithoutWarning_WhenFreshAndTranscriptIsGone(t *testin
 	}
 	if len(res.Warnings) != 0 {
 		t.Fatalf("Warnings = %q, want none for a fresh start", res.Warnings)
+	}
+}
+
+func reopenIntoRecreatedWorkspace(t *testing.T) *reopenEnv {
+	t.Helper()
+	e := newReopenEnv(t, StatusClosed)
+	e.f.handlers["workspace list"] = replyWith([]byte(reopenNoWorkspaces))
+	e.f.handlers["workspace create"] = replyWith(bytes.ReplaceAll(herdrFixture(t, "workspace-create.json"), []byte("w1"), []byte("w9")))
+	newTab := bytes.ReplaceAll(herdrFixture(t, "tab-create.json"), []byte("w1:t2"), []byte("w9:t5"))
+	newTab = bytes.ReplaceAll(newTab, []byte("w1:p2"), []byte("w9:p7"))
+	e.f.handlers["tab create"] = replyWith(bytes.ReplaceAll(newTab, []byte(`"workspace_id":"w1"`), []byte(`"workspace_id":"w9"`)))
+	tabs := `{"id":"cli:tab:list","result":{"tabs":[` +
+		`{"agent_status":"unknown","focused":false,"label":"home","number":1,"pane_count":1,"tab_id":"w9:t1","workspace_id":"w9"},` +
+		`{"agent_status":"unknown","focused":false,"label":"t1","number":2,"pane_count":1,"tab_id":"w9:t5","workspace_id":"w9"}],"type":"tab_list"}}`
+	e.f.handlers["tab list"] = func(args []string) ([]byte, error) {
+		if slices.Contains(args, "w9") {
+			return []byte(tabs), nil
+		}
+		return []byte(reopenHomeTabOnly), nil
+	}
+	return e
+}
+
+func TestReopen_ClosedTask_ClosesHomeTab_WhenItRecreatedTheWorkspace(t *testing.T) {
+	e := reopenIntoRecreatedWorkspace(t)
+
+	res, err := e.reopen(ReopenOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	assertTabClosed(t, e.f, "w9:t1")
+	if len(res.Warnings) != 0 {
+		t.Errorf("warnings = %q, want none", res.Warnings)
+	}
+	if got := loadState(t, e.store).Workspaces["shop"].HomeTabID; got != "" {
+		t.Errorf("stored home tab = %q, want none once closed", got)
+	}
+}
+
+func TestReopen_ClosedTask_KeepsHomeTab_WhenCallerRunsInIt(t *testing.T) {
+	e := reopenIntoRecreatedWorkspace(t)
+	e.m.CallerTab = "w9:t1"
+
+	if _, err := e.reopen(ReopenOpts{}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertNoTabClose(t, e.f)
+}
+
+func TestReopen_ClosedTask_WarnsAndKeepsTab_WhenHomeTabCloseFails(t *testing.T) {
+	e := reopenIntoRecreatedWorkspace(t)
+	e.f.handlers["tab close"] = failWith([]byte(`{"id":"cli:tab:close","error":{"code":"internal","message":"boom"}}`))
+
+	res, err := e.reopen(ReopenOpts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(res.Warnings) != 1 || !strings.Contains(res.Warnings[0], "task reopened, but the home tab could not be closed") {
+		t.Errorf("warnings = %q, want one about the home tab", res.Warnings)
+	}
+	if got := e.stored(t).Herdr.TabID; got != "w9:t5" {
+		t.Errorf("stored tab = %q, want the task kept in its new tab", got)
 	}
 }

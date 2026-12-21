@@ -81,3 +81,23 @@ func TestFirstStartClosesHomeTabAndLastFinishEndsTheWorkspace(t *testing.T) {
 		t.Errorf("tabs after starting in the emptied workspace = %+v, want only t2", tabs)
 	}
 }
+
+func TestReopenIntoRecreatedWorkspaceClosesItsHomeTab(t *testing.T) {
+	e := newEnv(t)
+	api := e.gitRepo("api")
+	e.mustMultiroot("ws", "add", "shop", api)
+	e.mustMultiroot("start", "shop", "t1", "--no-focus")
+	if err := e.herdr.CloseWorkspace(t.Context(), e.state().Workspaces["shop"].HerdrWorkspaceID); err != nil {
+		t.Fatal(err)
+	}
+
+	e.mustMultiroot("reopen", "shop", "t1", "--no-focus")
+
+	wsID := e.state().Workspaces["shop"].HerdrWorkspaceID
+	if tabs := e.tabsByLabel(wsID); len(tabs) != 1 || len(tabs["t1"]) != 1 {
+		t.Errorf("tabs after reopening into a recreated workspace = %+v, want only t1", tabs)
+	}
+	if got := e.state().Workspaces["shop"].HomeTabID; got != "" {
+		t.Errorf("home tab id = %q, want it forgotten once closed", got)
+	}
+}

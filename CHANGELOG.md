@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Reopening a task into a workspace that multiroot had to recreate now closes
+  the idle `home` tab too, as the first `start` does, instead of leaving it
+  beside the task.
+
 ## [0.2.1] - 2026-12-20
 
 ### Changed

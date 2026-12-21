@@ -152,6 +152,11 @@ func (m *Manager) reopen(ctx context.Context, o ReopenOpts) (ReopenResult, error
 	}
 
 	res.Task = t
+	if live[0].Status == StatusClosed {
+		if warning := m.closeHomeTab(ctx, "reopened", w.Name, t.Herdr.WorkspaceID, t.Herdr.TabID); warning != "" {
+			res.Warnings = append(res.Warnings, warning)
+		}
+	}
 	if o.Focus {
 		if err := m.focus(ctx, t.Herdr); err != nil {
 			res.Warnings = append(res.Warnings, fmt.Sprintf("task reopened, but its tab could not be focused: %v", err))
